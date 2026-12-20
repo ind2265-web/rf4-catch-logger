@@ -11,7 +11,7 @@
 /* --------------------------------------------------------------------------
    1) 상수
    -------------------------------------------------------------------------- */
-const APP_VERSION = '1.3.0';
+const APP_VERSION = '1.3.1';
 const TESSERACT_CDN = 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';
 const WEATHERS = ['맑음', '구름 조금', '흐림', '소나기', '비', '폭우', '뇌우', '안개'];
 const LS = {
@@ -950,6 +950,20 @@ function sigDiff(a, b) {
   return s / a.length;
 }
 
+/* HUD 영역에 글자가 보이는지(밝기 대비가 있는지) 빠르게 판별한다.
+   실제 RF4 조과 창(F12 스샷)에서는 조과 창 배경이 HUD를 완전히 덮어 HUD 영역이 거의 단색이 된다.
+   그런 영역은 OCR을 돌려도 아무 글자도 못 읽으므로, OCR 전에 싼 값으로 확인해 건너뛴다. */
+function regionHasVisualText(region, source) {
+  const sig = regionSignature(region, 56, source);
+  if (!sig || !sig.length) return false;
+  let mn = 255, mx = 0, sum = 0;
+  for (let i = 0; i < sig.length; i++) { const v = sig[i]; if (v < mn) mn = v; if (v > mx) mx = v; sum += v; }
+  if (mx - mn < 20) return false; // 거의 단색(덮인 HUD) — 글자 없음
+  const mean = sum / sig.length; let dev = 0;
+  for (let i = 0; i < sig.length; i++) if (Math.abs(sig[i] - mean) > 15) dev++;
+  return dev >= Math.max(3, sig.length * 0.005);
+}
+
 function enhanceForOcr(ctx, w, h) {
   const img = ctx.getImageData(0, 0, w, h); const d = img.data; const n = w * h;
   const hist = new Float64Array(256); const lum = new Float32Array(n);
@@ -1035,6 +1049,7 @@ function splitTextLines(canvas) {
     const padX = Math.max(8, Math.round(h * 0.025)), padY = Math.max(7, Math.round((r.y1 - r.y0 + 1) * 0.28));
     const cx0 = Math.max(0, x0 - padX), cx1 = Math.min(w - 1, x1 + padX), cy0 = Math.max(0, r.y0 - padY), cy1 = Math.min(h - 1, r.y1 + padY);
     const lc = document.createElement('canvas'); lc.width = cx1 - cx0 + 1; lc.height = cy1 - cy0 + 1;
+    lc._y0 = cy0; lc._y1 = cy1; // 줄의 세로 위치(캔버스 좌표) — 조과 판독에서 이름 줄을 건너뛸 때 사용
     const lctx = lc.getContext('2d');
     lctx.fillStyle = inkDark ? '#ffffff' : '#000000'; lctx.fillRect(0, 0, lc.width, lc.height);
     lctx.drawImage(canvas, cx0, cy0, lc.width, lc.height, 0, 0, lc.width, lc.height);
@@ -1352,13 +1367,20 @@ async function recognizeCatch(source, region) {
     if (!text || !String(text).trim()) return;
     passes.push({ label, parsed, text: String(text).trim(), confidence: confidence || 0 });
   };
-  const readLines = async (cv, label, priority) => {
+  const readLines = async (cv, label, priority, skipOpts) => {
     if (!cv) return;
     const lines = splitTextLines(cv);
     if (!lines || !lines.length) { try { cv.width = 0; cv.height = 0; } catch (e) {} return; }
     try { cv.width = 0; cv.height = 0; } catch (e) {}
     const parts = []; let cs = 0, cn = 0;
     for (const lc of lines) {
+      // skipOpts.knownName: 배지(칩) 판독에서 이미 확실한 어종 이름을 읽었으면, 배지 위쪽(이름 칸) 줄은
+      // 다시 OCR하지 않고 그 이름을 그대로 쓴다 (OCR 호출 1회 절약)
+      if (skipOpts && skipOpts.knownName && skipOpts.nameAboveY != null && lc._y1 != null && lc._y1 <= skipOpts.nameAboveY) {
+        parts.push(skipOpts.knownName);
+        try { lc.width = 0; lc.height = 0; } catch (e) {}
+        continue;
+      }
       try {
         const r = await OCR.recognize(lc, priority, { psm: '7' });
         if (r.text) parts.push(r.text);
@@ -1374,31 +1396,40 @@ async function recognizeCatch(source, region) {
   //    배지는 2개일 수도, 3개 이상(‘가치 있음’ 배지 등)일 수도 있으므로 같은 줄의 배지를 모두 읽는다
   let chips = [];
   try { chips = findCatchChips(source); } catch (e) { chips = []; }
+  let chipsTopY = null, knownChipsName = null;
   if (chips.length) {
     const nameBox = catchNameBoxFromChips(W, H, chips);
     const nameReads = [];
     if (nameBox) {
       // (a) 흰 글씨 전용 이진화 → 글자 영역만 꼭 맞게 잘라 크게 키워 읽는다
       const ncv = prepWhiteText(source, nameBox, { lineH: 100, min: 120 });
+      let nameA = '';
       if (ncv) {
         let tight = null; try { tight = tightCropScale(ncv, 170); } catch (e) { tight = null; }
         if (tight) { try { ncv.width = 0; ncv.height = 0; } catch (e) {} }
         const useCv = tight || ncv;
-        try { const r = await OCR.recognize(useCv, 1, { psm: '7' }); const t = (r.text || '').trim(); if (t) nameReads.push({ label: 'chips', text: t }); }
+        try { const r = await OCR.recognize(useCv, 1, { psm: '7' }); nameA = (r.text || '').trim(); if (nameA) nameReads.push({ label: 'chips', text: nameA }); }
         finally { if (tight) { try { tight.width = 0; tight.height = 0; } catch (e) {} } }
       }
       // (b) 원본 화면의 흰 글씨를 그대로(어두운 배경 유지) 크게 키워 한 번 더 읽는다
-      try {
-        const nraw = cropBrightTextTight(source, nameBox, 150);
-        if (nraw) {
-          try { const r2 = await OCR.recognize(nraw, 1, { psm: '7' }); const t2 = (r2.text || '').trim(); if (t2) nameReads.push({ label: 'chips-raw', text: t2 }); }
-          finally { try { nraw.width = 0; nraw.height = 0; } catch (e) {} }
-        }
-      } catch (e) {}
+      //     (a)가 이미 사전에 맞는 어종 이름을 확실히 읽었으면 이 추가 OCR은 건너뛴다 (속도)
+      if (!speciesConfident(parseCatchText(nameA))) {
+        try {
+          const nraw = cropBrightTextTight(source, nameBox, 150);
+          if (nraw) {
+            try { const r2 = await OCR.recognize(nraw, 1, { psm: '7' }); const t2 = (r2.text || '').trim(); if (t2) nameReads.push({ label: 'chips-raw', text: t2 }); }
+            finally { try { nraw.width = 0; nraw.height = 0; } catch (e) {} }
+          }
+        } catch (e) {}
+      }
     }
     const topY = Math.min(...chips.map(c => c.y0));
+    chipsTopY = topY; // Pass 2에서 배지 위(이름 칸) 줄을 건너뛸 기준
+    const confNameRead = nameReads.find(nr => speciesConfident(parseCatchText(nr.text)));
+    if (confNameRead) knownChipsName = confNameRead.text;
     const rowChips = chips.filter(c => Math.abs(c.y0 - topY) < 0.02).slice(0, 4);
     const statsParts = [];
+    let statsText = '';
     for (const k of (rowChips.length ? rowChips : chips.slice(0, 2))) {
       const skip = (k.chH * 0.95) / W; // 왼쪽 아이콘을 잘라낸다
       const box = { x0: k.x0 + skip, x1: Math.min(1, k.x1), y0: k.y0, y1: k.y1 };
@@ -1410,8 +1441,11 @@ async function recognizeCatch(source, region) {
         try { const r = await OCR.recognize(useScv, 1, { psm: '7' }); if (r.text) statsParts.push(r.text.trim()); }
         finally { if (stight) { try { stight.width = 0; stight.height = 0; } catch (e) {} } }
       }
+      // 무게·길이를 모두 읽었으면 나머지 배지(예: ‘가치 있음’ 배지)는 더 읽지 않는다 (OCR 호출 절약)
+      statsText = statsParts.join('  ');
+      const st = parseCatchText(statsText);
+      if (st.weightG != null && st.lengthCm != null) break;
     }
-    const statsText = statsParts.join('  ');
     for (const nr of nameReads) {
       const text = [nr.text, statsText].filter(Boolean).join('\n');
       add(nr.label, parseCatchText(text), text, 0);
@@ -1419,18 +1453,34 @@ async function recognizeCatch(source, region) {
     if (!nameReads.length && statsText) add('chips', parseCatchText(statsText), statsText, 0);
   }
 
-  // 2) 조과 상자 전체를 대비 강조 전처리 → 가로 줄마다 PSM 7 (한글 이름에 강함)
-  const cv1 = prepareOcrCanvas(source, region, 'catch', 0);
-  await readLines(cv1, 'lines', 1);
-  if (!passes.some(p => complete(p.parsed))) {
-    // 3) 한 덩어리로 PSM 6
-    const cv2 = prepareOcrCanvas(source, region, 'catch', 0);
-    if (cv2) { const r = await OCR.recognize(cv2, 1, { psm: '6' }); add('block', parseCatchText(r.text), r.text, r.confidence); }
-  }
-  if (!passes.some(p => complete(p.parsed))) {
-    // 4) 배율을 바꿔 줄 분리 한 번 더
-    const cv3 = prepareOcrCanvas(source, region, 'catch', 1);
-    await readLines(cv3, 'lines-hi', 1);
+  // 배지(칩) 판독에서 어종을 확실히 알아보고 무게·길이까지 다 읽었으면
+  // 조과 상자 전체를 다시 읽는 추가 OCR(Pass 2~4)은 통째로 건너뛴다 (속도)
+  const chipsFastDone = passes.some(p => complete(p.parsed) && speciesConfident(p.parsed));
+
+  if (!chipsFastDone) {
+    // 2) 조과 상자 전체를 대비 강조 전처리 → 가로 줄마다 PSM 7 (한글 이름에 강함)
+    const cv1 = prepareOcrCanvas(source, region, 'catch', 0);
+    let skipOpts = null;
+    if (knownChipsName && chipsTopY != null && cv1) {
+      try {
+        const rect = regionPixelRect(region, W, H);
+        if (rect.sh > 0 && cv1.height > 0) {
+          // 조과 상자 캔버스 안에서의 배지 위쪽 y 위치(픽셀) — 이보다 위에 있는 줄은 이름 줄
+          skipOpts = { knownName: knownChipsName, nameAboveY: ((chipsTopY * H) - rect.sy) / rect.sh * cv1.height };
+        }
+      } catch (e) { skipOpts = null; }
+    }
+    await readLines(cv1, 'lines', 1, skipOpts);
+    if (!passes.some(p => complete(p.parsed))) {
+      // 3) 한 덩어리로 PSM 6
+      const cv2 = prepareOcrCanvas(source, region, 'catch', 0);
+      if (cv2) { const r = await OCR.recognize(cv2, 1, { psm: '6' }); add('block', parseCatchText(r.text), r.text, r.confidence); }
+    }
+    if (!passes.some(p => complete(p.parsed))) {
+      // 4) 배율을 바꿔 줄 분리 한 번 더
+      const cv3 = prepareOcrCanvas(source, region, 'catch', 1);
+      await readLines(cv3, 'lines-hi', 1);
+    }
   }
 
   // 가장 그럴듯한 결과를 고르고, 빠진 항목은 다른 시도에서 채운다
@@ -1800,10 +1850,16 @@ async function runCatchOcr(sig, srcCanvas, trigger) {
     state.lastOcr = { kind: 'catch', text: res.text, parsed, confidence: res.confidence, at: Date.now(), pass: out.pass, trigger: trigger || '' };
     renderLastOcr();
     if (catchSaveable(out)) {
-      // 조과를 저장하기 직전의 좌표·시간·날씨를 정확히 쓰기 위해 HUD를 한 번 더 읽어 최신값으로 맞춘다.
-      // (실제 RF4 조과 창에서는 HUD가 가려지므로 그때는 직전에 읽어 둔 값이 그대로 남는다)
+      // 저장 직전 HUD(좌표·시간·날씨) 최신화 — HUD가 250ms 넘게 오래됐을 때만,
+      // 그리고 조과 순간의 화면(source)에 HUD 글자가 실제로 보일 때만 새로 읽는다.
+      // 실제 RF4 조과 창에서는 HUD가 어두운 배경에 완전히 가려져(거의 단색) OCR로 읽을 수 없으므로
+      // 이 확인 한 번으로 건너뛰어 ‘띠링~’과 기록이 HUD OCR을 기다리지 않게 한다 (속도).
       if (!state.hud.readAt || Date.now() - state.hud.readAt > 250) {
-        try { await ensureFreshHudForCatch(); } catch (e) {}
+        let hudVisible = false;
+        try {
+          hudVisible = regionHasVisualText(getRegion('hudTop'), source) || regionHasVisualText(getRegion('hudBottom'), source);
+        } catch (e) { hudVisible = false; }
+        if (hudVisible) { try { await ensureFreshHudForCatch(); } catch (e) {} }
       }
       if (sid !== CAP.sessionId) return;
       const rec = addAutoRecord(parsed);
@@ -2272,13 +2328,17 @@ async function processShot(entry) {
     let hp = { coord: null, clock: null, temp: null, wind: null, weather: null, direction: null };
     let compass = null;
     try {
-      const topRes = await ocrHudCanvas(prepareOcrCanvas(img, getRegion('hudTop'), 'hud'));
+      // HUD가 조과 창 배경에 완전히 덮여 글자가 없으면(거의 단색) 그 영역의 OCR은 건너뛴다
+      const topRegion = getRegion('hudTop'), botRegion = getRegion('hudBottom');
+      const topCv = regionHasVisualText(topRegion, img) ? prepareOcrCanvas(img, topRegion, 'hud') : null;
+      const topRes = topCv ? await ocrHudCanvas(topCv) : { text: '', confidence: 0 };
       if (!alive()) return;
-      const botRes = await ocrHudCanvas(prepareOcrCanvas(img, getRegion('hudBottom'), 'hud'));
+      const botCv = regionHasVisualText(botRegion, img) ? prepareOcrCanvas(img, botRegion, 'hud') : null;
+      const botRes = botCv ? await ocrHudCanvas(botCv) : { text: '', confidence: 0 };
       if (!alive()) return;
       hp = parseHud(topRes.text, botRes.text);
       state.lastHudOcr = { top: topRes.text, bottom: botRes.text, parsed: hp, at: Date.now() };
-      WATCH.stats.hudOcr++;
+      WATCH.stats.hudOcr++; // HUD 영역 처리 횟수(보이는 영역이 없어 OCR을 건너뛴 경우도 포함)
       if (state.settings.compass !== false) compass = analyzeCompass(img, getRegion('compass'));
     } catch (e) { /* HUD를 못 읽어도 조과 기록은 계속한다 */ }
 
