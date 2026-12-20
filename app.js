@@ -1,5 +1,5 @@
 /* ==========================================================================
-   RF4 조과 스냅 메모장 — 앱 로직 (v2.0.1)
+   RF4 조과 스냅 메모장 — 앱 로직 (v2.0.2)
 
    · OCR( Tesseract.js ) 완전 제거 — 인터넷/CDN 다운로드 없음, 준비 시간 0초
    · 조과 창이 뜨는 순간(또는 F12 스샷이 저장되는 순간) 화면에서 조과 부분만
@@ -13,7 +13,7 @@
 /* --------------------------------------------------------------------------
    1) 상수
    -------------------------------------------------------------------------- */
-const APP_VERSION = '2.0.1';
+const APP_VERSION = '2.0.2';
 const LS = {
   records: 'rf4catchlog.clips.v2',     // 스냅 목록(인덱스 JSON)
   clipPrefix: 'rf4clip.v2.',           // 스냅 이미지 데이터URL (키 하나에 스냅 하나)
@@ -1807,7 +1807,7 @@ function loadStoredCustomMap() {
 /* --------------------------------------------------------------------------
    12) 📥 전체 PNG 저장 — 모든 스냅 + 번호·잡은 시간·플레이 시간을 한 장의 시트로
    -------------------------------------------------------------------------- */
-const SHEET = { W: 680, M: 28, GAP: 14, SCALE: 2 };
+const SHEET = { W: 680, M: 20, GAP: 8, SCALE: 2, PAD: 10, NUMW: 38, IMGW: 260, IMGH: 140 };
 const SHEET_FONT = '"Noto Sans KR","Malgun Gothic","Apple SD Gothic Neo","Segoe UI",system-ui,sans-serif';
 const SHEET_MONO = 'ui-monospace,"Cascadia Mono","Consolas","SFMono-Regular",Menlo,monospace';
 function loadImageSrc(src) {
@@ -1826,20 +1826,22 @@ async function buildSheetCanvas() {
   if (!list.length) return null;
   const imgs = await Promise.all(list.map(r => loadImageSrc(r.clip).catch(() => null)));
   const S = SHEET.SCALE, W = SHEET.W * S, M = SHEET.M * S, innerW = W - M * 2, gap = SHEET.GAP * S;
-  const cardPad = 12 * S, metaH = 32 * S;
+  const cardPad = SHEET.PAD * S, numW = SHEET.NUMW * S, imgMaxW = SHEET.IMGW * S, imgMaxH = SHEET.IMGH * S;
+  const colGap = 10 * S, metaH = 34 * S, headH = 92 * S, footH = 34 * S;
   const items = list.map((r, i) => {
     const im = imgs[i];
     const natW = im ? (im.naturalWidth || im.width) : (r.clipW || 480);
     const natH = im ? (im.naturalHeight || im.height) : (r.clipH || 160);
-    const sc = Math.min(innerW / natW, 1);
-    return { r, im, num: i + 1, dw: Math.max(1, Math.round(natW * sc)), dh: Math.max(1, Math.round(natH * sc)) };
+    const sc = Math.min(1, imgMaxW / natW, imgMaxH / natH);
+    const dw = Math.max(1, Math.round(natW * sc)), dh = Math.max(1, Math.round(natH * sc));
+    return { r, im, num: i + 1, dw, dh, cardH: cardPad * 2 + Math.max(dh, metaH) };
   });
-  const headH = 96 * S, footH = 44 * S;
+  const slotW = Math.min(imgMaxW, Math.max(...items.map(it => it.dw))); // 스냅 폭에 맞춘 이미지 칸(왼쪽 정렬)
   let totalH = M + headH;
-  for (const it of items) totalH += cardPad * 2 + metaH + it.dh + gap;
+  for (const it of items) totalH += it.cardH + gap;
   totalH += footH + M - gap;
   const cv = document.createElement('canvas');
-  cv.width = W; cv.height = Math.max(200 * S, totalH);
+  cv.width = W; cv.height = Math.max(160 * S, totalH);
   const g = cv.getContext('2d');
   // 배경
   const bgGrad = g.createLinearGradient(0, 0, 0, cv.height);
@@ -1850,35 +1852,42 @@ async function buildSheetCanvas() {
   const wbKo = activeWaterbody().ko;
   g.textAlign = 'left'; g.textBaseline = 'alphabetic';
   g.fillStyle = '#f6b542';
-  g.font = `800 ${Math.round(30 * S)}px ${SHEET_FONT}`;
-  g.fillText('🎣 RF4 조과 스냅', M, M + 34 * S);
+  g.font = `800 ${Math.round(22 * S)}px ${SHEET_FONT}`;
+  g.fillText('🎣 RF4 조과 스냅', M, M + 28 * S);
   g.fillStyle = '#cfe0e1';
-  g.font = `600 ${Math.round(13 * S)}px ${SHEET_FONT}`;
-  g.fillText(`${d.getFullYear()}년 ${d.getMonth() + 1}월 ${d.getDate()}일 · ${wbKo} · 총 ${list.length}마리`, M, M + 58 * S);
+  g.font = `600 ${Math.round(11.5 * S)}px ${SHEET_FONT}`;
+  g.fillText(`${d.getFullYear()}년 ${d.getMonth() + 1}월 ${d.getDate()}일 · ${wbKo} · 총 ${list.length}마리`, M, M + 50 * S);
   g.fillStyle = '#90aab2';
-  g.font = `500 ${Math.round(11 * S)}px ${SHEET_FONT}`;
-  g.fillText('잡은 시간 · 플레이 시간과 함께 조과 창을 0.01초 만에 잘라 모은 스냅입니다', M, M + 77 * S);
-  // 카드들
+  g.font = `500 ${Math.round(9.5 * S)}px ${SHEET_FONT}`;
+  g.fillText('잡은 시간 · 플레이 시간과 함께 조과 창을 0.01초 만에 잘라 모은 스냅입니다', M, M + 68 * S);
+  // 라벨 + 값 한 쌍을 그리고, 이어지는 x 위치를 돌려준다
+  const drawPair = (label, value, x, cy) => {
+    g.textAlign = 'left'; g.textBaseline = 'middle';
+    g.font = `700 ${Math.round(10.5 * S)}px ${SHEET_FONT}`;
+    g.fillStyle = '#90aab2';
+    g.fillText(label, x, cy);
+    const lw = g.measureText(label).width;
+    g.font = `600 ${Math.round(14 * S)}px ${SHEET_MONO}`;
+    g.fillStyle = '#eef5f3';
+    g.fillText(value, x + lw + 6 * S, cy);
+    return x + lw + 6 * S + g.measureText(value).width;
+  };
+  // 카드들 — 한 줄에 번호 · 스냅 · 시간 (앱 메모장과 같은 콤팩트 가로 배열)
   let y = M + headH;
   for (const it of items) {
-    const cardH = cardPad * 2 + metaH + it.dh;
+    const cardH = it.cardH;
     g.fillStyle = '#12222b';
-    roundRect(g, M, y, innerW, cardH, 14 * S); g.fill();
+    roundRect(g, M, y, innerW, cardH, 12 * S); g.fill();
     g.strokeStyle = '#24414e'; g.lineWidth = Math.max(1, S * 0.8);
-    roundRect(g, M, y, innerW, cardH, 14 * S); g.stroke();
-    // 메타 줄: 번호 · 잡은 시간 · 플레이 시간
-    g.textBaseline = 'middle';
-    g.textAlign = 'left';
+    roundRect(g, M, y, innerW, cardH, 12 * S); g.stroke();
+    // 번호
+    g.textAlign = 'left'; g.textBaseline = 'middle';
     g.fillStyle = '#f6b542';
-    g.font = `800 ${Math.round(17 * S)}px ${SHEET_MONO}`;
-    g.fillText(`#${it.num}`, M + cardPad, y + cardPad + metaH / 2);
-    g.textAlign = 'right';
-    g.fillStyle = '#cfe0e1';
-    g.font = `600 ${Math.round(12.5 * S)}px ${SHEET_MONO}`;
-    g.fillText(`잡은 시간 ${clockSecOf(it.r.capturedAt)}   ·   플레이 시간 ${it.r.playTimeSec != null ? fmtPlayTime(it.r.playTimeSec) : '—'}`, M + innerW - cardPad, y + cardPad + metaH / 2);
-    // 스냅 이미지 (가운데 정렬)
-    const ix = M + Math.round((innerW - it.dw) / 2);
-    const iy = y + cardPad + metaH;
+    g.font = `800 ${Math.round(16 * S)}px ${SHEET_MONO}`;
+    g.fillText(`#${it.num}`, M + cardPad, y + cardH / 2);
+    // 스냅 이미지 (왼쪽 정렬 · 카드 안에서 세로 가운데)
+    const ix = M + cardPad + numW + colGap;
+    const iy = y + Math.round((cardH - it.dh) / 2);
     if (it.im) {
       g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
       g.drawImage(it.im, ix, iy, it.dw, it.dh);
@@ -1887,15 +1896,26 @@ async function buildSheetCanvas() {
     } else {
       g.fillStyle = '#0c1a21'; g.fillRect(ix, iy, it.dw, it.dh);
       g.fillStyle = '#90aab2'; g.textAlign = 'center';
-      g.font = `600 ${Math.round(12 * S)}px ${SHEET_FONT}`;
+      g.font = `600 ${Math.round(11 * S)}px ${SHEET_FONT}`;
       g.fillText('스냅 이미지를 불러오지 못했습니다', ix + it.dw / 2, iy + it.dh / 2);
     }
+    // 메타 2줄: 잡은 시간 / 플레이 시간 · 출처
+    const mx = ix + slotW + colGap;
+    const metaTop = y + Math.round((cardH - metaH) / 2);
+    const cy1 = metaTop + Math.round(metaH * 0.27);
+    const cy2 = metaTop + Math.round(metaH * 0.76);
+    drawPair('잡은 시간', clockSecOf(it.r.capturedAt), mx, cy1);
+    const endX = drawPair('플레이 시간', it.r.playTimeSec != null ? fmtPlayTime(it.r.playTimeSec) : '—', mx, cy2);
+    g.textAlign = 'left'; g.textBaseline = 'middle';
+    g.font = `600 ${Math.round(10.5 * S)}px ${SHEET_FONT}`;
+    g.fillStyle = '#90aab2';
+    g.fillText(`·  ${srcLabel(it.r)}`, endX + 10 * S, cy2);
     y += cardH + gap;
   }
   // 푸터
   g.textAlign = 'center'; g.textBaseline = 'middle';
   g.fillStyle = '#6f8a94';
-  g.font = `500 ${Math.round(11 * S)}px ${SHEET_FONT}`;
+  g.font = `500 ${Math.round(9.5 * S)}px ${SHEET_FONT}`;
   g.fillText('RF4 조과 스냅 메모장 · OCR 없이 0.01초 픽셀 크롭 · 모든 스냅은 이 브라우저에만 저장', W / 2, y + footH / 2);
   return cv;
 }
