@@ -1,5 +1,5 @@
 /* ==========================================================================
-   RF4 조과 스냅 메모장 — 앱 로직 (v2.0.2)
+   RF4 조과 스냅 메모장 — 앱 로직 (v2.0.3)
 
    · OCR( Tesseract.js ) 완전 제거 — 인터넷/CDN 다운로드 없음, 준비 시간 0초
    · 조과 창이 뜨는 순간(또는 F12 스샷이 저장되는 순간) 화면에서 조과 부분만
@@ -13,7 +13,7 @@
 /* --------------------------------------------------------------------------
    1) 상수
    -------------------------------------------------------------------------- */
-const APP_VERSION = '2.0.2';
+const APP_VERSION = '2.0.3';
 const LS = {
   records: 'rf4catchlog.clips.v2',     // 스냅 목록(인덱스 JSON)
   clipPrefix: 'rf4clip.v2.',           // 스냅 이미지 데이터URL (키 하나에 스냅 하나)
@@ -181,7 +181,7 @@ function logCapture(msg, kind) {
 /* --------------------------------------------------------------------------
    4-b) 알림음 — 조과 스냅이 저장되면 ‘띠링~’ (Web Audio API, 외부 파일 없음)
    -------------------------------------------------------------------------- */
-const SOUND = { ctx: null, master: null, previewAt: 0 };
+const SOUND = { ctx: null, master: null, previewAt: 0, keepAlive: null };
 function soundVolume() {
   const v = state.settings.volume != null ? +state.settings.volume : 100;
   return clamp(Number.isFinite(v) ? v : 100, 0, 100) / 100;
@@ -202,6 +202,37 @@ function ensureAudioContext() {
     return SOUND.ctx;
   } catch (e) { return null; }
 }
+/* 절전 방지 — 캡처 중에는 1샘플 무음 버퍼를 loop 로 0 게인에 연결해 둔다.
+   소리는 전혀 들리지 않고 CPU 사용도 거의 0 이지만, 탭이 게임(RF4) 뒤로 밀려도
+   브라우저가 오디오를 절전(suspended) 상태로 재우지 않으므로 ctx.state === 'running' 이 유지되고
+   playCatchChime() 이 깨우는 지연 없이 조과 순간 정확히 울린다. */
+function startAudioKeepAlive() {
+  if (state.settings.sound === false) return;
+  try {
+    const ctx = ensureAudioContext();
+    if (!ctx) return;
+    if (SOUND.keepAlive) return; // 이미 유지 중
+    const buf = ctx.createBuffer(1, 1, ctx.sampleRate || 44100); // 1샘플 = 완전 무음
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.loop = true;
+    const gain = ctx.createGain();
+    gain.gain.value = 0; // 들리지 않음
+    src.connect(gain);
+    gain.connect(ctx.destination);
+    src.start(0);
+    SOUND.keepAlive = { src, gain };
+    if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+  } catch (e) { SOUND.keepAlive = null; }
+}
+function stopAudioKeepAlive() {
+  const ka = SOUND.keepAlive;
+  SOUND.keepAlive = null;
+  if (!ka) return;
+  try { ka.src.stop(); } catch (e) {}
+  try { ka.src.disconnect(); } catch (e) {}
+  try { ka.gain.disconnect(); } catch (e) {}
+}
 /* forcePreview=true 이면 알림음이 꺼져 있어도 미리 듣기용으로 재생한다 */
 function playCatchChime(forcePreview) {
   if (!forcePreview && state.settings.sound === false) return;
@@ -212,7 +243,7 @@ function playCatchChime(forcePreview) {
     if (!ctx) return;
     if (ctx.state === 'suspended') ctx.resume().catch(() => {});
     SOUND.master.gain.value = vol * 1.15; // 게임 소리 위로도 또렷하게 들리도록
-    const t0 = ctx.currentTime + 0.02;
+    const t0 = ctx.currentTime; // 인위적 지연(20ms) 없이 지금 이 순간 바로
     // C6 → E6 두 음 ‘띠링~’
     const notes = [
       { freq: 1046.5, at: 0,    dur: 0.16, vol: 0.50 }, // C6
@@ -228,7 +259,7 @@ function playCatchChime(forcePreview) {
       gain.connect(SOUND.master);
       const g = gain.gain;
       g.setValueAtTime(0.0001, t0 + n.at);
-      g.exponentialRampToValueAtTime(n.vol, t0 + n.at + 0.012);
+      g.exponentialRampToValueAtTime(n.vol, t0 + n.at + 0.004); // 4ms 램프인 — 첫 음이 즉시 터진다
       g.exponentialRampToValueAtTime(0.0001, t0 + n.at + n.dur);
       osc.start(t0 + n.at); oscTri.start(t0 + n.at); osc2.start(t0 + n.at);
       osc.stop(t0 + n.at + n.dur + 0.03); oscTri.stop(t0 + n.at + n.dur + 0.03); osc2.stop(t0 + n.at + n.dur + 0.03);
@@ -263,9 +294,11 @@ function toggleSound() {
   updateSoundUI();
   if (state.settings.sound) {
     ensureAudioContext();
+    if (CAP.active || WATCH.active) startAudioKeepAlive(); // 캡처 중에 켜면 절전 방지도 바로 시작
     playCatchChime();
     toast('알림음을 켰습니다. 조과 스냅이 저장되면 띠링~ 소리가 납니다.', 'ok');
   } else {
+    stopAudioKeepAlive(); // 끄면 절전 방지 노드도 정리
     toast('알림음을 껐습니다.', 'ok');
   }
 }
@@ -1131,6 +1164,7 @@ async function startShare() {
   CAP.sessionStart = Date.now(); CAP.sessionStartAt = performance.now();
   CAP.stats = { checks: 0, saves: 0, startedAt: performance.now() };
   CAP.active = true;
+  startAudioKeepAlive(); // 캡처 중 오디오 절전 방지 (알림음이 켜져 있을 때만)
   updateShareUI();
   logCapture('화면 공유를 시작했습니다. 조과 창이 뜨는 순간 0.01초 만에 잘라 저장합니다.', 'ok');
   toast('📺 화면 공유 시작 — 조과 창이 뜨면 0.01초 만에 잘라 저장합니다.', 'ok', 3000);
@@ -1140,6 +1174,7 @@ async function startShare() {
 function stopShare(msg) {
   if (!CAP.active && !CAP.stream) return;
   stopTickTimer(CAP.timer); CAP.timer = null;
+  stopAudioKeepAlive();
   try { if (CAP.track) CAP.track.stop(); } catch (e) {}
   try { if (CAP.stream) CAP.stream.getTracks().forEach(t => t.stop()); } catch (e) {}
   try { els.shareVideo.pause(); } catch (e) {}
@@ -1367,6 +1402,7 @@ async function startFolderWatch() {
   WATCH.startedAt = Date.now();
   WATCH.stats = { checks: 0, found: 0, saves: 0, misses: 0, errors: 0, startedAt: performance.now() };
   WATCH.active = true;
+  startAudioKeepAlive(); // 감시 중 오디오 절전 방지 (알림음이 켜져 있을 때만)
   CAP.sessionId++;
   CAP.sessionStart = WATCH.startedAt; CAP.sessionStartAt = performance.now();
   CAP.frameInfo = '';
@@ -1380,6 +1416,7 @@ async function startFolderWatch() {
 function stopFolderWatch(msg) {
   if (!WATCH.active && !WATCH.timer) return;
   stopTickTimer(WATCH.timer); WATCH.timer = null;
+  stopAudioKeepAlive();
   WATCH.active = false; WATCH.dir = null; WATCH.queue = []; WATCH.busy = false;
   CAP.sessionId++;
   updateShareUI();
@@ -1474,6 +1511,7 @@ async function processShotEntry(entry) {
     const t0 = performance.now();
     const info = captureFromSource(img);
     if (!info) { WATCH.stats.misses++; logCapture(`스샷 ‘${name}’에서 조과 부분을 자르지 못했습니다.`, 'warn'); return; }
+    playCatchChime(); // ‘띠링~’ — 저장(localStorage)보다 먼저, 클립이 확인되는 즉시
     const capturedAt = (file.lastModified && Number.isFinite(file.lastModified)) ? file.lastModified : Date.now();
     const sessionStart = WATCH.active ? WATCH.startedAt : CAP.sessionStart;
     const playTimeSec = sessionStart ? Math.max(0, Math.round((capturedAt - sessionStart) / 1000)) : 0;
@@ -1484,7 +1522,6 @@ async function processShotEntry(entry) {
     CAP.lastSnapMs = doneMs;
     updateSnapPill();
     const num = state.records.length;
-    playCatchChime(); // ‘띠링~’
     toast(`🔔 조과 스냅 저장 #${num} · ${doneMs < 10 ? doneMs.toFixed(1) : Math.round(doneMs)}ms`, 'ok', 1800);
     logCapture(`스샷 스냅 저장 #${num}: ${name} · ${info.clipW}×${info.clipH} · ${doneMs}ms`, 'ok');
   } finally {

@@ -1,4 +1,4 @@
-# 🎣 RF4 조과 스냅 메모장 (v2.0.2)
+# 🎣 RF4 조과 스냅 메모장 (v2.0.3)
 
 러시안 피싱 4(Russian Fishing 4)를 하면서 **조과 창이 뜨는 순간 어종 이름·무게·길이 배지만 0.01초 만에 잘라 스냅 메모장에 차곡차곡 모아 주는** PC 브라우저 웹앱입니다.
 
@@ -166,3 +166,12 @@ OCR도, 글자 인식도, 외부 라이브러리도 쓰지 않습니다. 전부 
 - **모바일(≤640px)** — 메타 한 줄 + 그 아래 컴팩트 스냅(최대 높이 44px), `✕`는 오른쪽에 세로 가운데 정렬. 한 줄 높이 약 81px.
 - **📥 전체 PNG 저장 시트 정리** — 카드마다 번호·스냅·시간을 **한 줄(가로) 컴팩트 카드**로 배치해(번호 | 스냅 이미지 1:1 | 잡은 시간 / 플레이 시간 · 출처 두 줄) 빈 공간이 많던 큰 카드를 없앴습니다. 폭은 그대로 1360px라 카톡 공유용으로 선명합니다.
 - **진짜 빠른 감지 — 인라인 Web Worker 타이머 (~80ms)** — 브라우저 탭이 게임(RF4) 뒤로 밀려 있으면 Chrome이 메인 스레드 `setInterval`/`setTimeout`을 1초 이상으로 조여 버려 감지가 ~1초 느려지던 문제를 고쳤습니다. 화면 공유(`startShare`)와 F12 폴더 감시(`startFolderWatch`)의 반복 타이머를 **Blob 인라인 Web Worker의 `setInterval`**로 바꿔, 탭이 뒤에 있어도 화면 공유는 **약 80ms(0.08초)마다** 조과 창을 확인합니다(이전 120ms → 80ms). `stopShare()`·`stopFolderWatch()`에서 워커를 `terminate()`로 즉시 정리하고, Worker를 못 만드는 환경(CSP 등)에서는 `setInterval`로 자동 폴백합니다.
+
+---
+
+## 10. v2.0.3 변경 요약 — 오디오 절전 방지 + 0ms 즉시 알림음
+
+- **배경 탭 `AudioContext` 절전 방지** — 캡처(화면 공유·F12 폴더 감시) 중에는 1샘플 무음 `AudioBufferSourceNode`를 `loop`로 `0` 게인에 연결해 두는 `startAudioKeepAlive()`가 돌아갑니다. 들리지 않고 CPU 사용도 거의 0이지만, 탭이 게임 뒤로 밀려도 브라우저가 오디오 컨텍스트를 절전(`suspended`)으로 재우지 않아 `ctx.state === 'running'`이 유지됩니다. 알림음이 켜져 있을 때만 동작하고 `stopShare()`·`stopFolderWatch()` 또는 알림음을 끌 때 `stopAudioKeepAlive()`로 즉시 정리합니다(캡처 중에 알림음을 켜면 바로 다시 시작).
+- **0ms 즉시 ‘띠링~’** — `playCatchChime()`의 인위적인 20ms 예약 지연(`ctx.currentTime + 0.02`)을 없애 정확히 `ctx.currentTime`에서 울리고, 첫 C6 음의 램프인을 12ms → **4ms**로 줄여 소리가 즉시 터집니다.
+- **F12 스냅(`processShotEntry`)도 소리가 먼저** — `captureFromSource()`로 클립이 확인되는 즉시 `playCatchChime()`을 울린 뒤 `addClipRecord()`로 저장합니다(저장 대기 없음).
+
