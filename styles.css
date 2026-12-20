@@ -583,3 +583,185 @@ dialog.modal::backdrop { background: rgba(3, 8, 11, .74); backdrop-filter: blur(
   #recordsTable.notepad thead th { font-size: 10px; padding: 4px 5px 6px; }
   #recordsTable.notepad .row-actions .icon-btn { width: 26px; height: 26px; font-size: 11px; }
 }
+
+/* ==========================================================================
+   히어로 바 — 📺 게임 화면 공유 시작 버튼을 가장 크고 눈에 띄게 (맨 위)
+   ========================================================================== */
+.topbar.hero-topbar { padding: 10px clamp(10px, 2vw, 22px); gap: 8px; }
+.hero-bar { display: flex; align-items: center; gap: 10px 14px; flex-wrap: wrap; width: 100%; }
+.btn.hero-share {
+  flex: 0 0 auto; min-height: 62px; padding: 10px 28px;
+  font-size: 21px; font-weight: 800; letter-spacing: -.01em;
+  border-radius: 15px; border: 2px solid #ffe6ad;
+  background: linear-gradient(180deg, #ffdd7f 0%, #f8ba45 55%, #f0a31f 100%);
+  color: #1b1204;
+  box-shadow: 0 0 0 3px rgba(246, 181, 66, .22), 0 10px 28px rgba(246, 181, 66, .42), inset 0 1px 0 rgba(255, 255, 255, .55);
+  animation: heroGlow 2.4s ease-in-out infinite;
+  text-shadow: 0 1px 0 rgba(255, 255, 255, .35);
+}
+.btn.hero-share:hover { background: linear-gradient(180deg, #ffe596 0%, #ffc65a 55%, #f5ad2c 100%); border-color: #fff2cf; filter: none; }
+.btn.hero-share:active { transform: translateY(1px); }
+.btn.hero-share.danger {
+  background: linear-gradient(180deg, #ff9189 0%, #e4594f 55%, #cc3f36 100%);
+  border-color: #ffc2bd; color: #ffffff; text-shadow: 0 1px 1px rgba(0, 0, 0, .25);
+  box-shadow: 0 0 0 3px rgba(226, 84, 75, .25), 0 10px 28px rgba(226, 84, 75, .45), inset 0 1px 0 rgba(255, 255, 255, .35);
+  animation: heroGlowRed 1.4s ease-in-out infinite;
+}
+@keyframes heroGlow {
+  0%, 100% { box-shadow: 0 0 0 3px rgba(246, 181, 66, .22), 0 10px 28px rgba(246, 181, 66, .38), inset 0 1px 0 rgba(255, 255, 255, .55); }
+  50% { box-shadow: 0 0 0 7px rgba(246, 181, 66, .12), 0 12px 36px rgba(246, 181, 66, .62), inset 0 1px 0 rgba(255, 255, 255, .55); }
+}
+@keyframes heroGlowRed {
+  0%, 100% { box-shadow: 0 0 0 3px rgba(226, 84, 75, .28), 0 10px 28px rgba(226, 84, 75, .42); }
+  50% { box-shadow: 0 0 0 8px rgba(226, 84, 75, .14), 0 12px 36px rgba(226, 84, 75, .65); }
+}
+.hero-mid { flex: 1 1 300px; min-width: 0; display: flex; flex-direction: column; gap: 5px; }
+.hero-line { display: flex; align-items: center; gap: 6px 9px; flex-wrap: wrap; min-width: 0; }
+.hero-line .brand { margin-right: 0; gap: 9px; }
+.hero-line .brand-text h1 { font-size: 18px; }
+.hero-statusline .rec-dot { margin-top: 0; }
+.hero-statusline .pill { padding: 2px 9px; font-size: 11.5px; }
+.hero-actions { margin-left: auto; align-items: center; }
+.hero-actions .btn.small { min-height: 34px; padding: 5px 11px; font-size: 12.5px; }
+@media (max-width: 860px) {
+  .btn.hero-share { width: 100%; min-height: 56px; font-size: 19px; padding: 8px 16px; }
+  .hero-actions { margin-left: 0; }
+}
+
+/* ==========================================================================
+   전체 폭 2열 레이아웃 — 왼쪽: 조과 메모장 · 오른쪽: 실시간 조과 요약 리포트
+   ========================================================================== */
+.layout.rl-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 43fr) minmax(0, 57fr);
+  gap: 16px;
+  width: 100%;
+  max-width: none;
+  margin: 0 auto;
+  padding: 16px clamp(10px, 2vw, 24px) 24px;
+  align-items: start;
+}
+.rl-col { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.rl-span { grid-column: 1 / -1; }
+@media (max-width: 1120px) {
+  .layout.rl-layout { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* ---------- 리포트 카드 (오른쪽 열) ---------- */
+.report-card { padding: 12px 14px 14px; min-width: 0; }
+.rc-head { display: flex; align-items: center; justify-content: space-between; gap: 8px 12px; flex-wrap: wrap; margin-bottom: 8px; }
+.rc-title-wrap { display: flex; align-items: baseline; gap: 6px 10px; flex-wrap: wrap; min-width: 0; }
+.rc-head h2 { font-size: 18px; font-weight: 800; }
+.rc-scope { font-size: 11.5px; color: var(--mute); }
+.rc-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-left: auto; }
+.report-controls { border: 1px solid var(--line); border-radius: 12px; background: var(--bg-2); padding: 8px 10px 10px; margin-bottom: 10px; }
+.rc-controls-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; flex-wrap: wrap; font-size: 12px; font-weight: 700; color: var(--ink-2); margin-bottom: 6px; }
+.rc-controls-head small { font-weight: 400; font-size: 11px; }
+.rc-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px 8px; }
+.rc-fields label { display: flex; flex-direction: column; gap: 3px; font-size: 10.5px; font-weight: 700; color: var(--mute); letter-spacing: .02em; }
+.rc-fields input { min-height: 32px; padding: 4px 8px; font-size: 12.5px; border-radius: 7px; }
+@media (max-width: 640px) { .rc-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 420px) { .rc-fields { grid-template-columns: 1fr; } }
+
+.report-paper-wrap { background: #0b171d; border-radius: 12px; padding: 10px; border: 1px solid var(--line); }
+.report-paper {
+  width: 100%; margin: 0 auto; background: #ffffff; color: #22323c;
+  border-radius: 6px; overflow: hidden; box-shadow: 0 8px 24px rgba(0, 0, 0, .35);
+  font-family: "Noto Sans KR", "Malgun Gothic", "Apple SD Gothic Neo", "Segoe UI", system-ui, sans-serif;
+  color-scheme: light; text-align: left;
+}
+.report-paper input { background: transparent; border: 1px solid #9fb8c4; color: #0c2b3d; }
+.report-paper input:focus { border-color: #0c6e87; box-shadow: 0 0 0 3px rgba(12, 110, 135, .18); outline: none; }
+.rp-banner { background: #0c6e87; padding: 14px 18px 13px; }
+.rp-banner h1 { color: #ffffff; font-size: 22px; font-weight: 800; letter-spacing: -.01em; line-height: 1.25; word-break: keep-all; overflow-wrap: anywhere; }
+.rp-info { background: #f4f8fa; border-bottom: 1px solid #cfe0e8; padding: 7px 18px; font-size: 11px; line-height: 1.55; color: #3c5563; word-break: keep-all; overflow-wrap: anywhere; }
+.rp-body { padding: 12px 12px 16px; }
+.rp-kpis { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); background: #edf3f6; border: 1px solid #cfdde5; }
+.rp-kpi { padding: 9px 4px 10px; text-align: center; border-left: 1px solid #cfdde5; min-width: 0; }
+.rp-kpi:first-child { border-left: none; }
+.rp-kpi-k { font-size: 11px; color: #5b7280; font-weight: 600; margin-bottom: 3px; white-space: nowrap; }
+.rp-kpi-v { font-size: 18px; font-weight: 800; color: #0c2b3d; line-height: 1.25; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.rp-kpi-v small { font-size: 11.5px; font-weight: 700; color: #32505f; margin-left: 1px; }
+.rp-kpi-input { width: 3.2em; display: inline-block; min-height: 0; padding: 0 2px; border: 1px dashed #9fb8c4; border-radius: 5px; color: #0c2b3d; font-size: 18px; font-weight: 800; text-align: center; line-height: 1.25; vertical-align: baseline; font-variant-numeric: tabular-nums; }
+.rp-sec { margin-top: 14px; }
+.rp-sec-title { font-size: 16px; font-weight: 800; color: #0c6e87; padding-top: 9px; border-top: 1.5px solid #7fa9ba; margin: 0 0 7px; line-height: 1.3; }
+.rp-table-wrap { overflow-x: auto; }
+.rp-table { width: 100%; min-width: 470px; border-collapse: collapse; table-layout: fixed; font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.rp-table thead th { background: #0c6e87; color: #ffffff; font-weight: 700; font-size: 10.5px; padding: 5px 4px; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rp-table thead th.l { text-align: left; padding-left: 10px; }
+.rp-table tbody td { padding: 5px 6px; border-bottom: 1px solid #dde8ed; color: #22323c; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rp-table tbody tr:nth-child(odd) td { background: #ffffff; }
+.rp-table tbody tr:nth-child(even) td { background: #f3f8fa; }
+.rp-table td.l { text-align: left; padding-left: 10px; }
+.rp-table td.r { text-align: right; }
+.rp-table td.rp-empty { text-align: center; color: #6b808c; padding: 14px 10px; }
+.rp-table tfoot td { background: #e2edf2; font-weight: 800; color: #16313f; padding: 6px; border-top: 1px solid #a9c4d1; border-bottom: 1px solid #a9c4d1; white-space: nowrap; }
+.rp-table tfoot td.l { padding-left: 10px; }
+.rp-charts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+@media (max-width: 700px) { .rp-charts { grid-template-columns: 1fr; } }
+.rp-chart-box { border: 1px solid #b3c4cd; background: #ffffff; padding: 10px; min-width: 0; }
+.rp-chart-box h3 { font-size: 13px; font-weight: 700; color: #33434d; margin: 0 0 5px; line-height: 1.35; }
+.rp-canvas-wrap { position: relative; width: 100%; }
+.rp-canvas-wrap canvas { display: block; width: 100%; height: 100%; background: #ffffff; }
+@media (max-width: 600px) {
+  .rp-banner { padding: 12px 12px 11px; }
+  .rp-banner h1 { font-size: 18px; }
+  .rp-info { padding: 7px 12px; }
+  .rp-body { padding: 10px 8px 12px; }
+  .rp-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .rp-kpi { border-left: 1px solid #cfdde5; }
+  .rp-kpi:first-child { border-left: none; }
+  .rp-kpi:nth-child(4) { border-left: none; border-top: 1px solid #cfdde5; }
+  .rp-kpi:nth-child(5) { border-top: 1px solid #cfdde5; }
+  .rp-kpi-v { font-size: 16px; }
+  .rp-kpi-input { font-size: 16px; }
+}
+
+/* ---------- 인쇄 / PDF: 리포트만 깔끔하게 ---------- */
+@media print {
+  @page { size: A4 portrait; margin: 9mm; }
+  html, body { background: #ffffff !important; }
+  body * { visibility: hidden !important; }
+  #reportCard, #reportCard * { visibility: visible !important; }
+  #reportCard {
+    position: absolute !important; left: 0; top: 0; width: 100% !important; margin: 0 !important; padding: 0 !important;
+    border: 0 !important; border-radius: 0 !important; box-shadow: none !important; background: #ffffff !important;
+  }
+  #reportCard .rc-head, #reportCard .report-controls { display: none !important; }
+  #reportCard .report-paper-wrap { padding: 0 !important; border: 0 !important; border-radius: 0 !important; background: #ffffff !important; overflow: visible !important; }
+  #reportCard .report-paper { max-width: none !important; margin: 0 !important; border-radius: 0 !important; box-shadow: none !important; overflow: visible !important; }
+  .report-paper, .report-paper * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+  .rp-sec, .rp-charts, .rp-chart-box { break-inside: avoid; }
+  .rp-table-wrap { overflow: visible !important; }
+}
+
+/* ---------- 알림음 토글 — 게임 화면 공유 버튼 옆에 크고 또렷하게 ---------- */
+.btn.sound-toggle {
+  flex: 0 0 auto; min-height: 56px; padding: 8px 18px;
+  font-size: 17px; font-weight: 800; letter-spacing: -.01em; border-radius: 14px;
+  background: rgba(85, 214, 194, .14); border: 2px solid var(--teal); color: var(--teal);
+  box-shadow: 0 0 0 3px rgba(85, 214, 194, .12), 0 8px 22px rgba(0, 0, 0, .3);
+  white-space: nowrap;
+}
+.btn.sound-toggle:hover { background: rgba(85, 214, 194, .24); border-color: var(--teal); filter: none; }
+.btn.sound-toggle.off { background: rgba(255, 255, 255, .04); border-color: var(--line-2); color: var(--mute); box-shadow: none; }
+.btn.sound-toggle.off:hover { background: rgba(255, 255, 255, .08); border-color: #467389; }
+@media (max-width: 860px) {
+  .btn.sound-toggle { min-height: 48px; padding: 6px 14px; font-size: 15px; border-radius: 12px; }
+}
+
+/* ---------- 알림음 음량 슬라이더 — 알림음 토글 옆에 크게 ---------- */
+.sound-vol {
+  flex: 0 0 auto; display: inline-flex; align-items: center; gap: 7px;
+  min-height: 56px; padding: 6px 12px; border-radius: 14px;
+  border: 2px solid var(--line-2); background: rgba(255, 255, 255, .04);
+  color: var(--ink-2); font-weight: 800; font-size: 14px; white-space: nowrap;
+}
+.sound-vol label { cursor: pointer; }
+.sound-vol input[type="range"] { width: 92px; accent-color: var(--teal); margin: 0; min-height: 0; }
+.sound-vol-val { min-width: 2.9em; text-align: right; font-family: var(--mono); font-size: 13px; color: var(--teal); font-variant-numeric: tabular-nums; }
+.sound-vol.off { opacity: .55; }
+@media (max-width: 860px) {
+  .sound-vol { min-height: 48px; font-size: 13px; padding: 5px 10px; }
+  .sound-vol input[type="range"] { width: 84px; }
+}

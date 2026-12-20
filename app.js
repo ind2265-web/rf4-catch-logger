@@ -11,7 +11,7 @@
 /* --------------------------------------------------------------------------
    1) 상수
    -------------------------------------------------------------------------- */
-const APP_VERSION = '1.1.0';
+const APP_VERSION = '1.2.0';
 const TESSERACT_CDN = 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';
 const WEATHERS = ['맑음', '구름 조금', '흐림', '소나기', '비', '폭우', '뇌우', '안개'];
 const LS = {
@@ -19,6 +19,7 @@ const LS = {
   settings: 'rf4catchlog.settings.v1',
   hud: 'rf4catchlog.hud.v1',
   customMap: 'rf4catchlog.custommap.v1',
+  reportMeta: 'rf4catchlog.reportmeta.v1',
 };
 
 /* RF4 수역(맵) 18곳.
@@ -145,6 +146,8 @@ const els = {};
   'calibFields', 'calibRefresh', 'calibSample', 'calibOcrTest', 'calibReset', 'calibResult', 'calibSave',
   'helpDlg', 'helpClose', 'helpOk', 'toasts', 'shareVideo',
   'hudLine', 'btnToggleMap', 'btnCopyAll', 'mapCard', 'captureCard', 'formCard',
+  'btnReportPng', 'btnReportPngTop', 'btnReportPrint', 'btnReportReset', 'reportScope', 'reportPaper',
+  'repDate', 'repWater', 'repCoord', 'repTemp', 'repTackle', 'repBait', 'btnSound', 'rngSoundVol', 'soundVolVal', 'soundVolWrap',
 ].forEach(id => { els[id] = $id(id); });
 
 /* --------------------------------------------------------------------------
@@ -160,6 +163,12 @@ const state = {
   editingId: null,
   lastOcr: null,
   lastHudOcr: null,
+  report: {
+    meta: { date: '', water: '', coord: '', temp: '', tackle: '', bait: '', trophy: 0 },
+    touched: { date: false, water: false, coord: false, temp: false, tackle: false, bait: false, trophy: false },
+    records: [],
+    model: null,
+  },
 };
 
 /* --------------------------------------------------------------------------
@@ -298,6 +307,114 @@ function toast(msg, kind, ms) {
   setTimeout(() => { div.classList.add('out'); setTimeout(() => { try { div.remove(); } catch (e) {} }, 280); }, ms || 3200);
 }
 
+/* --------------------------------------------------------------------------
+   4-b) 알림음 — 조과가 자동 저장되면 ‘띠링~’ (Web Audio API, 외부 파일 없음)
+   -------------------------------------------------------------------------- */
+const SOUND = { ctx: null, master: null, previewAt: 0 };
+function soundVolume() {
+  const v = state.settings.volume != null ? +state.settings.volume : 100;
+  return clamp(Number.isFinite(v) ? v : 100, 0, 100) / 100;
+}
+function ensureAudioContext() {
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return null;
+    if (!SOUND.ctx) {
+      SOUND.ctx = new AC();
+      SOUND.master = SOUND.ctx.createGain();
+      SOUND.master.gain.value = soundVolume();
+      SOUND.master.connect(SOUND.ctx.destination);
+    }
+    SOUND.master.gain.value = soundVolume();
+    // 탭이 게임 뒤에 있어도 소리가 나도록 사용자 클릭 시점에 미리 깨워 둔다
+    if (SOUND.ctx.state === 'suspended') SOUND.ctx.resume().catch(() => {});
+    return SOUND.ctx;
+  } catch (e) { return null; }
+}
+/* forcePreview=true 이면 알림음이 꺼져 있어도 미리 듣기용으로 재생한다 */
+function playCatchChime(forcePreview) {
+  if (!forcePreview && state.settings.sound === false) return;
+  try {
+    const vol = soundVolume();
+    if (vol <= 0) return;
+    const ctx = ensureAudioContext();
+    if (!ctx) return;
+    if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+    SOUND.master.gain.value = vol * 1.15; // 유튜브·게임 소리 위로도 또렷하게 들리도록 여유 있게
+    const t0 = ctx.currentTime + 0.02;
+    // C6 → E6 두 음 ‘띠링~’ (맑은 사인 + 약간의 삼각파·옥타브 배음으로 크고 선명하게)
+    const notes = [
+      { freq: 1046.5, at: 0,    dur: 0.16, vol: 0.50 }, // C6
+      { freq: 1318.5, at: 0.11, dur: 0.28, vol: 0.52 }, // E6
+    ];
+    for (const n of notes) {
+      const osc = ctx.createOscillator(), oscTri = ctx.createOscillator(), osc2 = ctx.createOscillator();
+      const gain = ctx.createGain(), gTri = ctx.createGain(), g2 = ctx.createGain();
+      osc.type = 'sine'; osc.frequency.value = n.freq;
+      oscTri.type = 'triangle'; oscTri.frequency.value = n.freq; gTri.gain.value = 0.22;
+      osc2.type = 'sine'; osc2.frequency.value = n.freq * 2; g2.gain.value = 0.16;
+      osc.connect(gain); oscTri.connect(gTri); gTri.connect(gain); osc2.connect(g2); g2.connect(gain);
+      gain.connect(SOUND.master);
+      const g = gain.gain;
+      g.setValueAtTime(0.0001, t0 + n.at);
+      g.exponentialRampToValueAtTime(n.vol, t0 + n.at + 0.012);
+      g.exponentialRampToValueAtTime(0.0001, t0 + n.at + n.dur);
+      osc.start(t0 + n.at); oscTri.start(t0 + n.at); osc2.start(t0 + n.at);
+      osc.stop(t0 + n.at + n.dur + 0.03); oscTri.stop(t0 + n.at + n.dur + 0.03); osc2.stop(t0 + n.at + n.dur + 0.03);
+      osc.onended = () => { try { oscTri.disconnect(); gTri.disconnect(); osc2.disconnect(); g2.disconnect(); gain.disconnect(); } catch (e) {} };
+    }
+  } catch (e) {}
+}
+function playChimePreview() {
+  const now = performance.now();
+  if (now - SOUND.previewAt < 180) return;
+  SOUND.previewAt = now;
+  playCatchChime(true);
+}
+function updateSoundUI() {
+  const on = state.settings.sound !== false;
+  const b = els.btnSound;
+  if (b) {
+    b.textContent = on ? '🔔 알림음 켜짐' : '🔕 알림음 꺼짐';
+    b.classList.toggle('off', !on);
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    b.title = on ? '조과가 자동 기록될 때 ‘띠링~’ 알림음이 납니다 (누르면 끄기)' : '알림음이 꺼져 있습니다 (누르면 켜기)';
+  }
+  const vol = Math.round(soundVolume() * 100);
+  if (els.rngSoundVol && String(els.rngSoundVol.value) !== String(vol)) els.rngSoundVol.value = String(vol);
+  if (els.soundVolVal) els.soundVolVal.textContent = `${vol}%`;
+  if (els.soundVolWrap) els.soundVolWrap.classList.toggle('off', !on);
+  if (SOUND.master) SOUND.master.gain.value = soundVolume() * 1.15;
+}
+function toggleSound() {
+  state.settings.sound = state.settings.sound === false;
+  saveSettings();
+  updateSoundUI();
+  if (state.settings.sound) {
+    ensureAudioContext();
+    playCatchChime();
+    toast('알림음을 켰습니다. 조과가 기록되면 띠링~ 소리가 납니다.', 'ok');
+  } else {
+    toast('알림음을 껐습니다.', 'ok');
+  }
+}
+function onSoundVolumeInput() {
+  const el = els.rngSoundVol; if (!el) return;
+  state.settings.volume = clamp(Math.round(+el.value || 0), 0, 100);
+  if (els.soundVolVal) els.soundVolVal.textContent = `${state.settings.volume}%`;
+  if (SOUND.master) SOUND.master.gain.value = soundVolume() * 1.15;
+  saveSettingsSoon();
+  playChimePreview(); // 슬라이더를 움직이면 바로 미리 듣기
+}
+function onSoundVolumeChange() {
+  const el = els.rngSoundVol; if (!el) return;
+  state.settings.volume = clamp(Math.round(+el.value || 0), 0, 100);
+  saveSettings();
+  SOUND.previewAt = 0;
+  playChimePreview();
+}
+
+
 /* 캡처 로그 */
 let lastLogKey = '', lastLogAt = 0;
 function logCapture(msg, kind) {
@@ -339,7 +456,7 @@ function sanitizeRegions(regs) {
 function loadSettings() {
   const def = {
     lowSpec: false, sensitivity: 8, lang: 'kor+eng', map: RF4_MAPS[0].ko, mapId: RF4_MAPS[0].id, tackle: '', memo: '',
-    compass: true, regions: cloneRegions(REGION_PRESETS['1920x1080'].regions), preset: '1920x1080', regionRev: REGION_REV,
+    compass: true, sound: true, volume: 100, regions: cloneRegions(REGION_PRESETS['1920x1080'].regions), preset: '1920x1080', regionRev: REGION_REV,
   };
   try {
     const raw = JSON.parse(localStorage.getItem(LS.settings) || 'null');
@@ -358,6 +475,8 @@ function loadSettings() {
     out.tackle = ['스피닝', '바텀', '텔레스코픽'].includes(raw.tackle) ? raw.tackle : '';
     out.memo = String(raw.memo || '').slice(0, 200);
     out.compass = raw.compass !== false;
+    out.sound = raw.sound !== false; // 알림음(띠링) 기본 켜짐
+    out.volume = clamp(Math.round(NUM(raw.volume) != null ? NUM(raw.volume) : 100), 0, 100); // 알림음 음량(%) 기본 100%
     out.regions = sanitizeRegions(raw.regions) || def.regions;
     out.preset = typeof raw.preset === 'string' ? raw.preset : 'custom';
     // 이전 버전의 어림 프리셋(regionRev 1)은 실제 RF4 배치 기준으로 한 번 갱신한다. 직접 조정한 custom 은 유지.
@@ -404,6 +523,7 @@ function sanitizeRecord(r) {
     map: String(r.map || '').slice(0, 60), tackle: String(r.tackle || '').slice(0, 30),
     mapId: RF4_MAP_BY_ID.has(r.mapId) ? r.mapId : ((waterbodyByName(r.map) || {}).id || ''),
     memo: String(r.memo || '').slice(0, 200),
+    trophy: r.trophy === true || r.trophy === 'true' ? true : null,
     source: ['auto', 'manual', 'demo', 'import'].includes(r.source) ? r.source : 'manual',
     editedAt: r.editedAt || null,
   };
@@ -808,8 +928,8 @@ function regionPixelRect(region, W, H) {
 
 const sigCanvas = document.createElement('canvas');
 const sigCtx = sigCanvas.getContext('2d', { willReadFrequently: true });
-function regionSignature(region, sigW) {
-  const src = els.shareVideo; const size = getSourceSize(src); if (!size) return null;
+function regionSignature(region, sigW, source) {
+  const src = source || els.shareVideo; const size = getSourceSize(src); if (!size) return null;
   const { sx, sy, sw, sh } = regionPixelRect(region, size.w, size.h);
   const dw = sigW || 56, dh = Math.max(4, Math.round(sh / sw * dw));
   sigCanvas.width = dw; sigCanvas.height = dh;
@@ -1145,11 +1265,78 @@ function prepWhiteText(source, region, opts) {
 function catchParsedScore(p) {
   if (!p) return -1;
   let s = 0;
-  if (p.name) s += 2;
-  if (p.matched) s += 1;
+  if (p.name && isPlausibleFishName(p.name)) s += 2;
+  if (p.matched) s += 2; // 사전에 맞는 어종 이름을 크게 우대한다 (깨진 글자보다 우선)
+  if (p.exact) s += 1;
   if (p.weightG != null) s += 3;
   if (p.lengthCm != null) s += 1;
   return s;
+}
+
+/* 이진화된 흰 글씨 캔버스(검은 글씨 / 흰 바탕)에서 글자 영역만 꼭 맞게 잘라 목표 높이로 키운다.
+   Tesseract 한글 모델은 글자가 작거나 여백이 넓으면 잘 못 읽으므로, 이름·배지 숫자를
+   실제 글자 높이 약 150~170px(배지 ~80px)로 키워서 읽는다 (예: ‘잰더’가 깨지던 문제 해결). */
+function tightCropScale(src, targetH, opts) {
+  opts = opts || {};
+  if (!src || !src.width || !src.height) return null;
+  const w = src.width, h = src.height;
+  let d;
+  try { d = src.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, w, h).data; }
+  catch (e) { return null; }
+  const inkDark = opts.inkDark !== false; // 기본: 검은 글씨(어두운 픽셀)를 잉크로 봄
+  let x0 = w, y0 = h, x1 = -1, y1 = -1;
+  for (let y = 0; y < h; y++) {
+    const off = y * w * 4;
+    for (let x = 0; x < w; x++) {
+      const i = off + x * 4;
+      const l = d[i] * 0.299 + d[i + 1] * 0.587 + d[i + 2] * 0.114;
+      if (inkDark ? l < 128 : l > 128) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    }
+  }
+  if (x1 < x0 || y1 < y0) return null;
+  const bw = x1 - x0 + 1, bh = y1 - y0 + 1;
+  const pad = Math.max(6, Math.round(bh * (opts.pad || 0.4)));
+  let sc = targetH / bh;
+  sc = Math.min(opts.maxScale || 6, Math.max(0.5, sc));
+  const cw = Math.max(8, Math.round((bw + pad * 2) * sc)), ch = Math.max(8, Math.round((bh + pad * 2) * sc));
+  const c = document.createElement('canvas'); c.width = cw; c.height = ch;
+  const g = c.getContext('2d');
+  g.fillStyle = opts.bg || '#ffffff'; g.fillRect(0, 0, cw, ch);
+  g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
+  g.drawImage(src, x0, y0, bw, bh, Math.round(pad * sc), Math.round(pad * sc), Math.round(bw * sc), Math.round(bh * sc));
+  return c;
+}
+
+/* 원본 화면에서 밝은 글씨(흰 글씨) 영역만 꼭 맞게 잘라 키운 캔버스 — 이진화가 흐릿한 화면의 보조 판독용 */
+function cropBrightTextTight(source, region, targetH) {
+  const size = getSourceSize(source); if (!size) return null;
+  const { sx, sy, sw, sh } = regionPixelRect(region, size.w, size.h);
+  if (sw < 4 || sh < 4) return null;
+  const tmp = document.createElement('canvas'); tmp.width = sw; tmp.height = sh;
+  const tg = tmp.getContext('2d', { willReadFrequently: true });
+  try { tg.drawImage(source, sx, sy, sw, sh, 0, 0, sw, sh); } catch (e) { return null; }
+  let d; try { d = tg.getImageData(0, 0, sw, sh).data; } catch (e) { return null; }
+  let x0 = sw, y0 = sh, x1 = -1, y1 = -1;
+  for (let y = 0; y < sh; y++) {
+    const off = y * sw * 4;
+    for (let x = 0; x < sw; x++) {
+      const i = off + x * 4;
+      const mn = Math.min(d[i], d[i + 1], d[i + 2]), mx = Math.max(d[i], d[i + 1], d[i + 2]);
+      if (mn > 150 && mx - mn < 60) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    }
+  }
+  if (x1 < x0 || y1 < y0) return null;
+  const bw = x1 - x0 + 1, bh = y1 - y0 + 1;
+  const pad = Math.max(6, Math.round(bh * 0.4));
+  let sc = targetH / bh;
+  sc = Math.min(6, Math.max(0.5, sc));
+  const cw = Math.max(8, Math.round((bw + pad * 2) * sc)), ch = Math.max(8, Math.round((bh + pad * 2) * sc));
+  const c = document.createElement('canvas'); c.width = cw; c.height = ch;
+  const g = c.getContext('2d');
+  g.fillStyle = '#0a1622'; g.fillRect(0, 0, cw, ch);
+  g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
+  g.drawImage(tmp, x0, y0, bw, bh, Math.round(pad * sc), Math.round(pad * sc), Math.round(bw * sc), Math.round(bh * sc));
+  return c;
 }
 
 /* 조과 창을 여러 방식(배지 기준 이름·숫자 / 줄 분리 PSM 7 / 통짜 PSM 6)으로 읽고
@@ -1186,10 +1373,25 @@ async function recognizeCatch(source, region) {
   try { chips = findCatchChips(source); } catch (e) { chips = []; }
   if (chips.length) {
     const nameBox = catchNameBoxFromChips(W, H, chips);
-    let nameText = '';
+    const nameReads = [];
     if (nameBox) {
+      // (a) 흰 글씨 전용 이진화 → 글자 영역만 꼭 맞게 잘라 크게 키워 읽는다
       const ncv = prepWhiteText(source, nameBox, { lineH: 100, min: 120 });
-      if (ncv) { const r = await OCR.recognize(ncv, 1, { psm: '7' }); nameText = r.text || ''; }
+      if (ncv) {
+        let tight = null; try { tight = tightCropScale(ncv, 170); } catch (e) { tight = null; }
+        if (tight) { try { ncv.width = 0; ncv.height = 0; } catch (e) {} }
+        const useCv = tight || ncv;
+        try { const r = await OCR.recognize(useCv, 1, { psm: '7' }); const t = (r.text || '').trim(); if (t) nameReads.push({ label: 'chips', text: t }); }
+        finally { if (tight) { try { tight.width = 0; tight.height = 0; } catch (e) {} } }
+      }
+      // (b) 원본 화면의 흰 글씨를 그대로(어두운 배경 유지) 크게 키워 한 번 더 읽는다
+      try {
+        const nraw = cropBrightTextTight(source, nameBox, 150);
+        if (nraw) {
+          try { const r2 = await OCR.recognize(nraw, 1, { psm: '7' }); const t2 = (r2.text || '').trim(); if (t2) nameReads.push({ label: 'chips-raw', text: t2 }); }
+          finally { try { nraw.width = 0; nraw.height = 0; } catch (e) {} }
+        }
+      } catch (e) {}
     }
     const topY = Math.min(...chips.map(c => c.y0));
     const rowChips = chips.filter(c => Math.abs(c.y0 - topY) < 0.02).slice(0, 4);
@@ -1198,10 +1400,20 @@ async function recognizeCatch(source, region) {
       const skip = (k.chH * 0.95) / W; // 왼쪽 아이콘을 잘라낸다
       const box = { x0: k.x0 + skip, x1: Math.min(1, k.x1), y0: k.y0, y1: k.y1 };
       const scv = prepWhiteText(source, box, { lineH: 90, min: 110 });
-      if (scv) { const r = await OCR.recognize(scv, 1, { psm: '7' }); if (r.text) statsParts.push(r.text.trim()); }
+      if (scv) {
+        let stight = null; try { stight = tightCropScale(scv, 80); } catch (e) { stight = null; }
+        if (stight) { try { scv.width = 0; scv.height = 0; } catch (e) {} }
+        const useScv = stight || scv;
+        try { const r = await OCR.recognize(useScv, 1, { psm: '7' }); if (r.text) statsParts.push(r.text.trim()); }
+        finally { if (stight) { try { stight.width = 0; stight.height = 0; } catch (e) {} } }
+      }
     }
-    const text = [nameText.trim(), statsParts.join('  ')].filter(Boolean).join('\n');
-    add('chips', parseCatchText(text), text, 0);
+    const statsText = statsParts.join('  ');
+    for (const nr of nameReads) {
+      const text = [nr.text, statsText].filter(Boolean).join('\n');
+      add(nr.label, parseCatchText(text), text, 0);
+    }
+    if (!nameReads.length && statsText) add('chips', parseCatchText(statsText), statsText, 0);
   }
 
   // 2) 조과 상자 전체를 대비 강조 전처리 → 가로 줄마다 PSM 7 (한글 이름에 강함)
@@ -1236,12 +1448,35 @@ function speciesConfident(p) {
   return !!(p.exact || p.matched || (p.matchScore != null && p.matchScore >= 0.9));
 }
 
-/* 자동 저장 조건: 어종+무게가 있거나, 무게를 못 읽어도 어종 사전에 맞는 이름이면 어종만이라도 저장 */
+/* OCR이 읽은 이름이 진짜 어종 이름처럼 보이는지 판단한다.
+   기호·괄호가 섞인 깨진 글자(& [MM [as, a [MM [as, Mf 등)는 조과로 저장하지 않는다. */
+function isPlausibleFishName(name) {
+  const s = String(name || '').trim();
+  if (!s || s.length > 40) return false;
+  if (/[\[\]{}<>|\\/&=$@#%^*_~`"“”‘’]/.test(s)) return false;
+  const hangul = (s.match(/[가-힣]/g) || []).length;
+  if (hangul >= 1) {
+    const bad = (s.match(/[^0-9a-zA-Z가-힣ㄱ-ㅎㅏ-ㅣ\s().'\-·]/g) || []).length;
+    return bad <= 1;
+  }
+  // 영어 UI의 영문 어종 이름: 알파벳 낱말이 3글자 이상이고 글자로만 이루어졌을 때만
+  const latin = (s.match(/[A-Za-z]/g) || []).length;
+  return latin >= 3 && /^[A-Za-z][A-Za-z .'\-]*$/.test(s);
+}
+
+/* 자동 저장 조건:
+   1) 어종 이름이 진짜 이름처럼 보여야 하고(깨진 기호 문자열 금지)
+   2) 사전에 맞는 어종이면 무게를 못 읽어도 어종만 저장
+   3) 사전에 없는 한글 이름은 저장하지 않음(오인식 글자가 기록되는 것을 막음). 영문 이름은 무게가 있을 때만 저장 */
 function catchSaveable(out) {
   const p = out && out.parsed; if (!p || !p.name) return false;
-  if (p.weightG != null && p.weightG > 0) return true;
-  if (!speciesConfident(p)) return false;
-  return !!(out.popup || out.chips > 0 || p.exact);
+  if (!isPlausibleFishName(p.name)) return false;
+  if (speciesConfident(p)) {
+    if (p.weightG != null && p.weightG > 0) return true;
+    return !!(out.popup || out.chips > 0 || p.exact);
+  }
+  if (/[가-힣]/.test(p.name)) return false;
+  return p.weightG != null && p.weightG > 0;
 }
 
 /* 나침반 방향: 파란 N 배지와 빨간 S 배지의 무게중심으로 바라보는 각도(0=북, 시계방향) 계산 */
@@ -1278,11 +1513,18 @@ function analyzeCompass(source, region) {
 /* --------------------------------------------------------------------------
    9) 캡처 루프 · 자동 기록
    -------------------------------------------------------------------------- */
+/* 조과 창 감지 타이밍 — 일반 모드에서는 최대한 빨리 잡는다 (공유 트랙은 10~15fps).
+   - 루프 틱은 가볍게 50ms 마다 돌고, 실제 확인은 아래 주기로만 한다.
+   - POPUP_SETTLE_MS: 버튼이 뜬 순간 스냅샷을 바로 뜨고, 이만큼 뒤에 한 번 더 읽는다. */
+const CATCH_LOOP_MS = 50;
+const CATCH_TICK_MS = 150;      // 일반 모드 조과 영역 확인 주기
+const POPUP_CHECK_MS = 140;     // 일반 모드 ‘보관하기·풀어주기’ 버튼(조과 창) 검사 주기
+const POPUP_SETTLE_MS = 90;     // 조과 창 확인 지연 (짧게 닫아도 스냅샷으로 읽음)
 const CAP = {
   active: false, mode: '', stream: null, track: null, demo: null, timer: null,
   frameInfo: '', sessionId: 0, sessionStart: 0, sessionStartAt: 0,
   catch: { prev: null, lastSig: null, lastAt: 0, busy: false, busySince: 0, pendingAt: 0, motionStart: 0, forcedAt: 0, popupOpen: false, popupDone: false, popupAt: 0, lastPopupFp: null, pendingFp: null, lastPopupCheck: 0, popupSeen: false,
-           snap: null, mssnap: null, popupSnap: false },
+           snap: null, mssnap: null, popupSnap: false, settleTimer: null, popupSession: 0, lastSaved: null, fpSettleUntil: 0 },
   hud: { prevTop: null, prevBot: null, busy: false, busySince: 0, pendingAt: 0, motionStart: 0, lastForced: 0, tentative: {}, promise: null, lastDoneAt: 0, tentRetries: 0, lastTryAt: 0 },
   compass: { tentative: null },
   stats: { checks: 0, ocr: 0, hudOcr: 0, skips: 0, saves: 0, startedAt: 0 },
@@ -1307,6 +1549,7 @@ function resetCaptureSigs() {
   CAP.catch.prev = null; CAP.catch.lastSig = null; CAP.catch.pendingAt = 0; CAP.catch.motionStart = 0;
   CAP.catch.popupOpen = false; CAP.catch.popupDone = false; CAP.catch.popupAt = 0; CAP.catch.lastPopupFp = null; CAP.catch.pendingFp = null;
   CAP.catch.lastPopupCheck = 0; CAP.catch.popupSeen = false; CAP.catch.popupSnap = false;
+  clearTimeout(CAP.catch.settleTimer); CAP.catch.settleTimer = null;
   CAP.hud.prevTop = null; CAP.hud.prevBot = null; CAP.hud.pendingAt = 0; CAP.hud.motionStart = 0; CAP.hud.tentative = {};
   CAP.hud.lastDoneAt = 0; CAP.hud.tentRetries = 0; CAP.hud.lastTryAt = 0;
   CAP.compass.tentative = null;
@@ -1324,6 +1567,7 @@ function resetCaptureAll() {
 
 async function startShare(demo) {
   if (CAP.active) return;
+  ensureAudioContext(); // 사용자 클릭 시점에 오디오를 깨워 두어 게임 뒤에서도 알림음이 나게 함
   let stream;
   if (demo) {
     try { stream = createDemoStream(); }
@@ -1371,13 +1615,14 @@ async function startShare(demo) {
   logCapture(demo ? '데모 화면 공유를 시작했습니다. 가짜 RF4 화면으로 자동 기록을 연습합니다.' : '화면 공유를 시작했습니다. OCR 엔진을 준비하는 동안 잠시 기다려 주세요.', 'ok');
   OCR.ensure().catch(err => { handleOcrError(err); });
   clearInterval(CAP.timer);
-  CAP.timer = setInterval(loopTick, 100);
+  CAP.timer = setInterval(loopTick, CATCH_LOOP_MS);
 }
 
 function stopShare(msg) {
   if (!CAP.active && !CAP.stream) return;
   clearInterval(CAP.timer); CAP.timer = null;
   clearTimeout(CAP.initialHudTimer); CAP.initialHudTimer = null;
+  clearTimeout(CAP.catch.settleTimer); CAP.catch.settleTimer = null;
   if (CAP.demo) { try { CAP.demo.stop(); } catch (e) {} CAP.demo = null; }
   try { if (CAP.track) CAP.track.stop(); } catch (e) {}
   try { if (CAP.stream) CAP.stream.getTracks().forEach(t => t.stop()); } catch (e) {}
@@ -1398,7 +1643,8 @@ function loopTick() {
   // 워치독: OCR 응답이 없는 채로 오래 걸리면 busy 를 풀고 멈춘 워커를 정리한다
   if (CAP.catch.busy && now - CAP.catch.busySince > 45000) { CAP.catch.busy = false; try { OCR._recoverSoon(); } catch (e) {} }
   if (CAP.hud.busy && now - CAP.hud.busySince > 45000) { CAP.hud.busy = false; CAP.hud.promise = null; try { OCR._recoverSoon(); } catch (e) {} }
-  if (now - CAP.lastTick.catch >= 190) { CAP.lastTick.catch = now; checkCatch(now); }
+  const catchEvery = state.settings.lowSpec ? 200 : CATCH_TICK_MS;
+  if (now - CAP.lastTick.catch >= catchEvery) { CAP.lastTick.catch = now; checkCatch(now); }
   const hudEvery = state.settings.lowSpec ? 3000 : 1000;
   if (now - CAP.lastTick.hud >= hudEvery) { CAP.lastTick.hud = now; checkHud(now); }
   if (now - CAP.lastTick.compass >= 450 && state.settings.compass) { CAP.lastTick.compass = now; checkCompass(now); }
@@ -1413,9 +1659,10 @@ function checkCatch(now) {
   const prev = CAP.catch.prev; CAP.catch.prev = sig;
 
   // 1) 먼저 아래쪽 ‘보관하기 · 풀어주기’ 버튼 그림으로 조과 창이 떴는지 본다 (가장 확실)
-  //    4K 전체 프레임에서도 부담이 없도록 약 0.24초에 한 번만 검사하고, 그 사이는 결과를 재사용한다
+  //    일반 모드에서는 약 0.14초마다 검사하고(그 사이는 결과 재사용), 저사양 모드에서는 더 띄엄띄엄 본다
   let popup;
-  if (now - (CAP.catch.lastPopupCheck || 0) >= 240) {
+  const popupEvery = state.settings.lowSpec ? 240 : POPUP_CHECK_MS;
+  if (now - (CAP.catch.lastPopupCheck || 0) >= popupEvery) {
     CAP.catch.lastPopupCheck = now;
     popup = detectCatchPopup(v);
     CAP.catch.popupSeen = popup;
@@ -1424,21 +1671,27 @@ function checkCatch(now) {
     CAP.catch.pendingAt = 0; CAP.catch.motionStart = 0;
     if (!CAP.catch.popupOpen) {
       CAP.catch.popupOpen = true; CAP.catch.popupDone = false; CAP.catch.popupAt = now; CAP.catch.lastPopupFp = null; CAP.catch.pendingFp = null;
+      CAP.catch.popupSession = (CAP.catch.popupSession || 0) + 1; // 조과 창이 새로 열릴 때마다 번호를 붙인다 (중복 저장 방지용)
       // 창이 뜨는 순간의 화면을 바로 떠 둔다 — 창이 곧 닫혀도 이 그림으로 읽는다
       CAP.catch.snap = snapshotVideoFrame(v, CAP.catch.snap);
       CAP.catch.popupSnap = !!CAP.catch.snap;
+      // 다음 확인 틱(150ms)을 기다리지 않고 확인 지연이 끝나는 대로 바로 읽는다
+      clearTimeout(CAP.catch.settleTimer);
+      CAP.catch.settleTimer = setTimeout(popupSettleTick, POPUP_SETTLE_MS);
     }
     if (!CAP.catch.popupDone) {
-      if (now - CAP.catch.popupAt < 140) return; // 창이 나타나는 애니메이션을 잠깐 기다림
-      CAP.catch.popupDone = true;
-      // 140ms 뒤에도 버튼이 아직 보이면 최신 화면으로 다시 뜬다 (창이 닫혔으면 처음 뜬 그림 그대로 사용)
-      if (detectCatchPopup(v)) { const s = snapshotVideoFrame(v, CAP.catch.snap); if (s) CAP.catch.popupSnap = true; }
-      CAP.catch.lastPopupFp = regionSignature(getRegion('catch'), 48);
-      runCatchOcr(sig, CAP.catch.snap, 'popup');
+      if (now - CAP.catch.popupAt < POPUP_SETTLE_MS) return; // 창이 나타나는 애니메이션을 잠깐 기다림
+      finishPopupCatch(); // 타이머가 실행되지 못한 경우의 예비 경로
     } else {
       // 창을 닫지 않고 다음 물고기 창이 이어서 뜨는 경우(바다 여러 바늘 등) → 이름·숫자 부분이 바뀌면 새 조과로 본다
       // (닫히는 순간의 화면을 새 물고기로 착각하지 않도록 두 번 연속 같은 변화 + 버튼이 아직 보이는지 확인)
       const fp = regionSignature(getRegion('catch'), 48);
+      // 조과 창이 막 뜬 직후(페이드인·글자 등장·OCR 직후)의 그림 변화는 새 조과가 아니므로 기준만 맞춘다
+      if (now < (CAP.catch.fpSettleUntil || 0)) {
+        if (fp) CAP.catch.lastPopupFp = fp;
+        CAP.catch.pendingFp = null;
+        return;
+      }
       if (fp && CAP.catch.lastPopupFp && sigDiff(fp, CAP.catch.lastPopupFp) > 8) {
         if (CAP.catch.pendingFp && sigDiff(fp, CAP.catch.pendingFp) <= 8) {
           CAP.catch.pendingFp = null;
@@ -1451,8 +1704,9 @@ function checkCatch(now) {
     }
     return;
   }
-  // 팝업은 140ms 안에 사라졌지만 그 순간 떠 둔 스냅샷에 조과 창이 찍혀 있으면 그걸로 한 번 읽는다
+  // 확인 지연 전에 팝업이 사라졌지만 그 순간 떠 둔 스냅샷에 조과 창이 찍혀 있으면 그걸로 한 번 읽는다
   if (CAP.catch.popupOpen && !CAP.catch.popupDone && CAP.catch.popupSnap) {
+    clearTimeout(CAP.catch.settleTimer); CAP.catch.settleTimer = null;
     CAP.catch.popupDone = true;
     let snapOk = false;
     try { snapOk = !!CAP.catch.snap && detectCatchPopup(CAP.catch.snap); } catch (e) {}
@@ -1493,6 +1747,38 @@ function checkCatch(now) {
   runCatchOcr(sig, node, 'motion');
 }
 
+/* 조과 창이 확인 지연(POPUP_SETTLE_MS) 동안 열려 있으면 최신 화면으로 다시 뜬 뒤 OCR 을 시작한다.
+   그 사이에 창이 닫혔으면 열린 순간 떠 둔 스냅샷에 조과 창이 찍혀 있는지 확인해 그 그림으로 읽는다. */
+function finishPopupCatch() {
+  const c = CAP.catch;
+  if (!CAP.active || !c.popupOpen || c.popupDone || c.busy) return;
+  const v = els.shareVideo;
+  if (!v || !v.videoWidth) return;
+  c.popupDone = true;
+  let stillPopup = false;
+  try { stillPopup = detectCatchPopup(v); } catch (e) {}
+  if (stillPopup) {
+    const s = snapshotVideoFrame(v, c.snap);
+    if (s) c.popupSnap = true;
+  } else {
+    let snapOk = false;
+    try { snapOk = !!c.snap && detectCatchPopup(c.snap); } catch (e) {}
+    if (!snapOk) return; // 순간 스냅샷에도 조과 창이 없으면 다음 틱이 상태만 정리한다
+  }
+  if (!c.snap) return;
+  c.lastPopupFp = regionSignature(getRegion('catch'), 48, c.snap) || regionSignature(getRegion('catch'), 48);
+  c.fpSettleUntil = performance.now() + 300;
+  const sig = regionSignature(getRegion('catch'), 64) || c.lastSig || '';
+  runCatchOcr(sig, c.snap, 'popup');
+}
+function popupSettleTick() {
+  const c = CAP.catch;
+  c.settleTimer = null;
+  if (!CAP.active || !c.popupOpen || c.popupDone) return;
+  if (c.busy) return; // 앞 조과 OCR 중이면 다음 checkCatch 틱이 이어서 처리한다
+  finishPopupCatch();
+}
+
 async function runCatchOcr(sig, srcCanvas, trigger) {
   if (CAP.catch.busy) return;
   const sid = CAP.sessionId;
@@ -1521,18 +1807,29 @@ async function runCatchOcr(sig, srcCanvas, trigger) {
         const wTxt = rec.weightG != null ? fmtW(rec.weightG) : '무게 미인식(어종만 기록)';
         logCapture(`기록 저장: ${rec.fish} ${wTxt}${rec.lengthCm != null ? ' · ' + rec.lengthCm + ' cm' : ''} · ${coordText(rec.x, rec.y)}${snapNote}`, 'ok');
         toast(`자동 기록: ${rec.fish}${rec.weightG != null ? ' ' + fmtW(rec.weightG) : ''}${parsed.snapped ? ' · 어종 자동 보정' : ''}`, 'ok');
+        playCatchChime(); // 저장되면 짧은 ‘띠링~’ 알림음
       } else {
         logCapture('방금 저장한 조과와 같아 건너뛰었습니다.');
       }
     } else {
       const miss = [];
-      if (!parsed.name) miss.push('어종');
+      if (!parsed.name || !isPlausibleFishName(parsed.name) || (/[가-힣]/.test(parsed.name) && !speciesConfident(parsed))) miss.push('어종');
       if (parsed.weightG == null) miss.push('무게');
       const preview = res.text ? `“${collapse(res.text).slice(0, 60)}”` : '(글자 없음)';
       logCapture(`조과 창에서 ${miss.join('·') || '조과'}을(를) 읽지 못했어요: ${preview} — ‘화면 영역 맞추기’의 조과 상자와 OCR 테스트를 확인해 주세요.`);
     }
   } catch (err) { handleOcrError(err); }
-  finally { if (sid === CAP.sessionId) CAP.catch.busy = false; }
+  finally {
+    if (sid === CAP.sessionId) {
+      CAP.catch.busy = false;
+      // OCR 이 끝난 지금(조과 창이 다 나타난 뒤)의 화면을 ‘다음 물고기’ 비교 기준으로 다시 잡는다
+      // (페이드인 중의 스냅샷과 비교해 같은 조과를 새 물고기로 다시 읽는 것을 막는다)
+      if (CAP.catch.popupOpen && CAP.catch.popupDone) {
+        try { const fpNow = regionSignature(getRegion('catch'), 48); if (fpNow) CAP.catch.lastPopupFp = fpNow; } catch (e) {}
+        CAP.catch.fpSettleUntil = performance.now() + 350;
+      }
+    }
+  }
 }
 
 function checkHud(now) {
@@ -1662,11 +1959,26 @@ function checkCompass(now) {
 
 function addAutoRecord(parsed) {
   const now = Date.now();
+  if (!isPlausibleFishName(parsed && parsed.name)) return null; // 깨진 비어종 문자열은 절대 저장하지 않는다
   const norm = s => String(s || '').toLowerCase().replace(/[^0-9a-z가-힣а-я]+/g, '');
-  // 무게까지 읽힌 경우는 10초, 어종만 기록된 경우는 6초 안의 같은 조과를 중복으로 본다
-  const win = parsed.weightG != null ? 10000 : 6000;
-  const recent = state.records.find(r => r.source === 'auto' && norm(r.fish) === norm(parsed.name) && r.weightG === parsed.weightG && now - Date.parse(r.createdAt) < win);
+  const sameWeight = (a, b) => a != null && b != null && Math.abs(+a - +b) <= Math.max(1, Math.round(+a * 0.005));
+  // 무게까지 읽힌 경우는 약 12초, 어종만 기록된 경우는 6초 안의 같은 조과를 중복으로 본다
+  const win = parsed.weightG != null ? 12000 : 6000;
+  const recent = state.records.find(r => {
+    if (r.source !== 'auto') return false;
+    const dt = now - Date.parse(r.createdAt);
+    if (dt >= win) return false;
+    if (parsed.weightG != null) {
+      // 이름이 조금 다르게 읽혔어도 같은 무게가 짧은 시간 안에 다시 보이면 같은 물고기다
+      return r.weightG != null && sameWeight(r.weightG, parsed.weightG);
+    }
+    return r.weightG == null && norm(r.fish) === norm(parsed.name);
+  });
   if (recent) return null;
+  // 조과 창이 닫히지 않은 동안(같은 팝업 세션) 같은 무게를 다시 읽으면 시간이 조금 지나도 중복으로 본다
+  const ls = CAP.catch.lastSaved;
+  if (ls && ls.popupSession && ls.popupSession === CAP.catch.popupSession && parsed.weightG != null && ls.weightG != null
+      && sameWeight(ls.weightG, parsed.weightG) && now - ls.at < 30000) return null;
   const h = state.hud;
   const placeWb = waterbodyByName(state.settings.map);
   // 플레이 시간 = 이번 화면 공유를 시작한 뒤 흐른 시간(초)
@@ -1678,7 +1990,9 @@ function addAutoRecord(parsed) {
     tackle: state.settings.tackle || '', memo: state.settings.memo || '',
     source: 'auto',
   };
-  return addRecord(rec, true);
+  const saved = addRecord(rec, true);
+  if (saved) CAP.catch.lastSaved = { weightG: parsed.weightG, popupSession: CAP.catch.popupSession || 0, at: now };
+  return saved;
 }
 
 async function readNow() {
@@ -1738,7 +2052,7 @@ function renderCaptureStats() {
     els.pillShare.textContent = (CAP.mode === 'demo' ? '데모 화면 공유 중 · ' : '화면 공유 중 · ') + CAP.frameInfo;
   }
   const s = CAP.stats;
-  const modeTxt = state.settings.lowSpec ? '저사양 모드 · 조과 5fps · HUD 3초' : '일반 모드 · 조과 5fps · HUD 1초';
+  const modeTxt = state.settings.lowSpec ? '저사양 모드 · 조과 5fps · HUD 3초' : '일반 모드 · 조과 0.15초 확인 · HUD 1초';
   els.captureStats.innerHTML = `${CAP.mode === 'demo' ? '데모' : '화면'} ${CAP.frameInfo || '—'} · ${modeTxt}<br>확인 ${s.checks}회 · OCR ${s.ocr + s.hudOcr}회(조과 ${s.ocr} · HUD ${s.hudOcr}) · 건너뜀 ${s.skips} · 저장 ${s.saves}`;
 }
 
@@ -2145,6 +2459,7 @@ function setWaterbody(id, opts) {
   } else {
     drawMap();
   }
+  if (typeof updateReport === 'function') updateReport();
 }
 function applyCustomMap(dataUrl, name, mapId) {
   return new Promise(resolve => {
@@ -2261,6 +2576,7 @@ function refreshAfterDataChange() {
   drawMap();
   renderHeader();
   renderLastOcr();
+  updateReport();
 }
 function renderHeader() {
   els.pillCount.textContent = `기록 ${state.records.length}건`;
@@ -2461,9 +2777,9 @@ function focusSpot(key) {
 function resetFilters() {
   state.filters = { q: '', species: '', spot: '', weather: '', sort: state.filters.sort || 'newest' };
   els.fSearch.value = ''; els.fSpecies.value = ''; els.fSpot.value = ''; els.fWeather.value = '';
-  renderTable(); renderStats(); renderLegend(); drawMap();
+  renderTable(); renderStats(); renderLegend(); drawMap(); updateReport();
 }
-function syncFilterView() { renderTable(); renderStats(); renderLegend(); drawMap(); }
+function syncFilterView() { renderTable(); renderStats(); renderLegend(); drawMap(); updateReport(); }
 
 /* --------------------------------------------------------------------------
    13) 내보내기 · 가져오기 · 예시 데이터
@@ -3085,6 +3401,732 @@ function createDemoStream() {
 }
 
 /* --------------------------------------------------------------------------
+   16.5) 조과 요약 리포트 · 차트 (📊 리포트) — 오른쪽 열 실시간 패널
+   -------------------------------------------------------------------------- */
+const REPORT_BUCKETS = [
+  { key: 'sunrise',  label: '일출', from: 4,  to: 7 },
+  { key: 'day',      label: '주간', from: 7,  to: 11 },
+  { key: 'noon',     label: '정오', from: 11, to: 15 },
+  { key: 'sunset',   label: '일몰', from: 15, to: 19 },
+  { key: 'night',    label: '야간', from: 19, to: 24 },
+  { key: 'midnight', label: '자정', from: 0,  to: 4 },
+];
+const REPORT_FONT = '"Noto Sans KR","Malgun Gothic","Apple SD Gothic Neo","Segoe UI",system-ui,sans-serif';
+const REPORT_COLOR = {
+  banner: '#0c6e87', infoBg: '#f4f8fa', infoLine: '#cfe0e8', infoInk: '#3c5563',
+  kpiBg: '#edf3f6', kpiLine: '#cfdde5', kpiLabel: '#5b7280', kpiValue: '#0c2b3d',
+  secTitle: '#0c6e87', secRule: '#7fa9ba', chartTitle: '#33434d', chartBox: '#b3c4cd',
+  headBg: '#0c6e87', headInk: '#ffffff', rowEven: '#ffffff', rowOdd: '#f3f8fa', rowLine: '#dde8ed',
+  totalBg: '#e2edf2', totalLine: '#a9c4d1', ink: '#22323c', inkMute: '#5f7683',
+  bar: '#0c6e87', line: '#1b3a57', grid: '#e2ebef', axis: '#a9bcc6',
+};
+const RP_LAYOUT = {
+  W: 1000, M: 16, BANNER_H: 58, INFO_H: 30, KPI_GAP: 14, KPI_H: 62,
+  SEC_GAP: 20, SEC_TITLE_H: 32, HEAD_ROW_H: 26, ROW_H: 23, TOTAL_ROW_H: 27,
+  CHART_GAP: 14, BOTTOM: 20,
+};
+const REPORT_FIELDS = ['date', 'water', 'coord', 'temp', 'tackle', 'bait'];
+const REPORT_BAIT_RE = /(미끼|옥수수|떡밥|웜|스푼|미노우|딸기|크릴|지렁이|벌레|반죽|도미|캐스터|스피너|플라이|브레드|펠렛|치즈|마늘|생선|고기)/i;
+
+function rpFont(weight, size) { return `${weight} ${size}px ${REPORT_FONT}`; }
+function fmtInt(n) {
+  if (n == null || !Number.isFinite(+n)) return '—';
+  return Math.round(+n).toLocaleString('en-US');
+}
+function fmtGramCell(g) {
+  if (g == null || !Number.isFinite(+g)) return '—';
+  return `${Math.round(+g).toLocaleString('en-US')} g`;
+}
+function fmtPct(p) {
+  if (p == null || !Number.isFinite(+p)) return '—';
+  return `${(+p).toFixed(1)}%`;
+}
+function reportDateParts(dateStr) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(dateStr || ''));
+  if (!m) return null;
+  const y = +m[1], mo = +m[2], d = +m[3];
+  if (mo < 1 || mo > 12 || d < 1 || d > 31) return null;
+  return { y, m: mo, d };
+}
+function formatReportDate(dateStr) {
+  const p = reportDateParts(dateStr);
+  return p ? `${p.y}년 ${p.m}월 ${p.d}일` : '';
+}
+function reportTitleText(meta) {
+  meta = meta || {};
+  return [formatReportDate(meta.date), meta.water, '조과 요약'].filter(s => s && String(s).trim()).join(' ');
+}
+function reportInfoText(meta) {
+  meta = meta || {};
+  const head = `출조 정보: ${meta.water || '수역 미지정'}${meta.coord ? ` (좌표 ${meta.coord})` : ''}`;
+  return `${head} | 수온: ${meta.temp || '—'} | 채비: ${meta.tackle || '—'} | 주요 미끼: ${meta.bait || '—'}`;
+}
+function reportBucketKey(gameTime) {
+  const m = /^(\d{1,2}):(\d{2})/.exec(String(gameTime || '').trim());
+  if (!m) return null;
+  const h = +m[1], mi = +m[2];
+  if (h > 23 || mi > 59) return null;
+  for (const b of REPORT_BUCKETS) if (h >= b.from && h < b.to) return b.key;
+  return null;
+}
+function isTrophyRecord(r) {
+  if (!r) return false;
+  if (r.trophy === true) return true;
+  return /트로피|trophy|신기록|personal\s*best/i.test(`${r.fish || ''} ${r.memo || ''}`);
+}
+function mostCommon(values) {
+  const counts = new Map();
+  let best = '', bestN = 0;
+  for (const v of values) {
+    if (v == null || v === '') continue;
+    const k = String(v);
+    const n = (counts.get(k) || 0) + 1;
+    counts.set(k, n);
+    if (n > bestN) { best = k; bestN = n; }
+  }
+  return best;
+}
+function baitFromRecords(list) {
+  const counts = new Map();
+  for (const r of list) {
+    const memo = String(r.memo || '').trim();
+    if (!memo) continue;
+    for (const part of memo.split(/[·|/,\n]+/).map(s => s.trim()).filter(Boolean)) {
+      if (!REPORT_BAIT_RE.test(part)) continue;
+      counts.set(part, (counts.get(part) || 0) + 1);
+    }
+  }
+  return [...counts.entries()]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'ko'))
+    .slice(0, 3).map(x => x[0]).join(' / ');
+}
+function reportDefaults(records) {
+  const list = records || [];
+  let latest = null, latestTemp = null;
+  for (const r of list) {
+    const t = Date.parse(r.createdAt);
+    const tt = isNaN(t) ? 0 : t;
+    if (!latest || tt > latest.t) latest = { t: tt };
+    if (r.temp != null && Number.isFinite(+r.temp) && (!latestTemp || tt > latestTemp.t)) latestTemp = { t: tt, v: +r.temp };
+  }
+  const d = latest ? new Date(latest.t) : new Date();
+  const date = `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+  const water = mostCommon(list.map(r => { const wb = recordWaterbody(r); return (wb && wb.ko) || r.map || ''; })) || activeWaterbody().ko;
+  const coord = mostCommon(list.map(coordKey)) || (state.hud && state.hud.x != null && state.hud.y != null ? coordText(state.hud.x, state.hud.y) : '');
+  let temp = latestTemp ? `${Math.round(latestTemp.v * 10) / 10}°C` : '';
+  if (!temp && state.hud && state.hud.temp != null && Number.isFinite(+state.hud.temp)) temp = `${state.hud.temp}°C`;
+  const tackle = mostCommon(list.map(r => r.tackle)) || state.settings.tackle || '';
+  const bait = baitFromRecords(list) || '';
+  let trophy = 0;
+  for (const r of list) if (isTrophyRecord(r)) trophy++;
+  return { date, water, coord, temp, tackle, bait, trophy };
+}
+function loadReportMeta() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(LS.reportMeta) || 'null');
+    if (!raw || typeof raw !== 'object') return;
+    const m = state.report.meta, t = state.report.touched;
+    const rm = raw.meta && typeof raw.meta === 'object' ? raw.meta : {};
+    const rt = raw.touched && typeof raw.touched === 'object' ? raw.touched : {};
+    for (const k of REPORT_FIELDS) {
+      if (typeof rm[k] === 'string') m[k] = rm[k];
+      if (rt[k]) t[k] = true;
+    }
+    if (rm.trophy != null && Number.isFinite(+rm.trophy)) m.trophy = Math.max(0, Math.round(+rm.trophy));
+    if (rt.trophy) t.trophy = true;
+  } catch (e) {}
+}
+function saveReportMeta() {
+  try { localStorage.setItem(LS.reportMeta, JSON.stringify({ meta: state.report.meta, touched: state.report.touched })); } catch (e) {}
+}
+function buildReportModel(records, meta) {
+  const list = (records || []).filter(Boolean);
+  const total = list.length;
+  let totalW = 0, withW = 0, maxW = null;
+  const spMap = new Map();
+  const timeMap = new Map();
+  for (const b of REPORT_BUCKETS) timeMap.set(b.key, { label: b.label, count: 0, wSum: 0, wCount: 0, maxW: null });
+  const unknown = { label: '미기록', count: 0, wSum: 0, wCount: 0, maxW: null };
+  let trophyAuto = 0;
+  for (const r of list) {
+    if (isTrophyRecord(r)) trophyAuto++;
+    const wv = r.weightG != null ? +r.weightG : NaN;
+    const hasW = Number.isFinite(wv) && wv > 0;
+    if (hasW) { totalW += wv; withW++; if (maxW == null || wv > maxW) maxW = wv; }
+    const fish = String(r.fish || '').trim() || '알 수 없음';
+    let sp = spMap.get(fish);
+    if (!sp) { sp = { label: fish, count: 0, wSum: 0, wCount: 0, maxW: null }; spMap.set(fish, sp); }
+    sp.count++;
+    if (hasW) { sp.wSum += wv; sp.wCount++; if (sp.maxW == null || wv > sp.maxW) sp.maxW = wv; }
+    const bk = reportBucketKey(r.gameTime);
+    const tb = bk ? timeMap.get(bk) : unknown;
+    tb.count++;
+    if (hasW) { tb.wSum += wv; tb.wCount++; if (tb.maxW == null || wv > tb.maxW) tb.maxW = wv; }
+  }
+  const finish = (o) => ({ ...o, pct: total ? (o.count / total * 100) : null, avgW: o.wCount ? (o.wSum / o.wCount) : null });
+  const speciesRows = [...spMap.values()]
+    .sort((a, b) => (b.count - a.count) || (b.wSum - a.wSum) || String(a.label).localeCompare(String(b.label), 'ko'))
+    .map(finish);
+  const timeRows = REPORT_BUCKETS.map(b => timeMap.get(b.key)).map(finish);
+  if (unknown.count > 0) timeRows.push(finish(unknown));
+  const totalRow = finish({ label: '합계 / 전체', count: total, wSum: totalW, wCount: withW, maxW });
+  const trophy = meta && meta.trophy != null && Number.isFinite(+meta.trophy) ? Math.max(0, Math.round(+meta.trophy)) : trophyAuto;
+  return {
+    meta: { ...(meta || {}), trophy, trophyAuto },
+    total, withW, hasWeight: withW > 0,
+    kpi: { total, totalW: withW ? totalW : null, avgW: withW ? totalW / withW : null, maxW, trophy, trophyAuto },
+    speciesRows, speciesTotal: totalRow,
+    timeRows, timeTotal: totalRow,
+    maxSpeciesCount: speciesRows.reduce((m, r) => Math.max(m, r.count), 0),
+    maxTimeCount: timeRows.reduce((m, r) => Math.max(m, r.count), 0),
+    maxTimeW: timeRows.reduce((m, r) => Math.max(m, r.wSum), 0),
+  };
+}
+function reportChartBoxHeight(model) {
+  const rows = Math.max(1, model && model.speciesRows ? model.speciesRows.length : 0);
+  return Math.max(300, Math.min(600, rows * 22 + 80));
+}
+function reportChartInnerHeight(model) { return Math.max(160, reportChartBoxHeight(model) - 50); }
+
+function reportKpiItems(model) {
+  const k = model.kpi;
+  return [
+    { label: '총 마릿수', num: fmtInt(k.total), unit: '마리' },
+    { label: '총 무게', num: k.totalW != null ? fmtInt(k.totalW) : null, unit: 'g' },
+    { label: '평균 무게', num: k.avgW != null ? fmtInt(k.avgW) : null, unit: 'g' },
+    { label: '최대어 무게', num: k.maxW != null ? fmtInt(k.maxW) : null, unit: 'g' },
+  ];
+}
+
+/* ---------- 화면용 리포트 HTML ---------- */
+function renderReportPaper() {
+  const model = state.report.model;
+  if (!model || !els.reportPaper) return;
+  const m = model.meta;
+  const innerH = reportChartInnerHeight(model);
+  const kpiHtml = reportKpiItems(model).map(it =>
+    `<div class="rp-kpi"><div class="rp-kpi-k">${esc(it.label)}</div><div class="rp-kpi-v">${it.num == null ? '—' : `${esc(it.num)} <small>${esc(it.unit)}</small>`}</div></div>`
+  ).join('') +
+    `<div class="rp-kpi"><div class="rp-kpi-k">트로피</div><div class="rp-kpi-v"><input id="repTrophy" class="rp-kpi-input" type="number" min="0" step="1" value="${esc(String(model.kpi.trophy))}" aria-label="트로피 마릿수 (직접 수정)" title="자동 집계 ${model.kpi.trophyAuto}마리 — 직접 고칠 수 있습니다"> <small>마리</small></div></div>`;
+  const spBody = model.speciesRows.length
+    ? model.speciesRows.map(r => `<tr><td class="l" title="${esc(r.label)}">${esc(r.label)}</td><td class="r">${esc(fmtInt(r.count))}</td><td class="r">${esc(fmtPct(r.pct))}</td><td class="r">${esc(fmtGramCell(r.wCount ? r.wSum : null))}</td><td class="r">${esc(fmtGramCell(r.avgW))}</td><td class="r">${esc(fmtGramCell(r.maxW))}</td></tr>`).join('')
+    : '<tr><td class="l rp-empty" colspan="6">기록이 없습니다.</td></tr>';
+  const st = model.speciesTotal;
+  const spFoot = `<tr class="rp-total"><td class="l">합계 / 전체</td><td class="r">${esc(fmtInt(st.count))}</td><td class="r">${esc(fmtPct(st.pct))}</td><td class="r">${esc(fmtGramCell(st.wCount ? st.wSum : null))}</td><td class="r">${esc(fmtGramCell(st.avgW))}</td><td class="r">${esc(fmtGramCell(st.maxW))}</td></tr>`;
+  const tBody = model.timeRows.map(r => `<tr><td class="l">${esc(r.label)}</td><td class="r">${esc(fmtInt(r.count))}</td><td class="r">${esc(fmtPct(r.pct))}</td><td class="r">${esc(fmtGramCell(r.wCount ? r.wSum : null))}</td><td class="r">${esc(fmtGramCell(r.avgW))}</td></tr>`).join('');
+  const tt = model.timeTotal;
+  const tFoot = `<tr class="rp-total"><td class="l">합계 / 전체</td><td class="r">${esc(fmtInt(tt.count))}</td><td class="r">${esc(fmtPct(tt.pct))}</td><td class="r">${esc(fmtGramCell(tt.wCount ? tt.wSum : null))}</td><td class="r">${esc(fmtGramCell(tt.avgW))}</td></tr>`;
+  els.reportPaper.innerHTML = `
+    <header class="rp-head">
+      <div class="rp-banner"><h1 id="rpTitle">${esc(reportTitleText(m))}</h1></div>
+      <p class="rp-info" id="rpInfo">${esc(reportInfoText(m))}</p>
+    </header>
+    <div class="rp-body">
+      <div class="rp-kpis">${kpiHtml}</div>
+      <section class="rp-sec">
+        <h2 class="rp-sec-title">1. 어종별 조과 요약</h2>
+        <div class="rp-table-wrap">
+          <table class="rp-table rp-table-species">
+            <colgroup><col style="width:38%"><col style="width:10%"><col style="width:9%"><col style="width:14.5%"><col style="width:14.25%"><col style="width:14.25%"></colgroup>
+            <thead><tr><th class="l">어종</th><th class="r">마릿수</th><th class="r">비율</th><th class="r">총 무게 (g)</th><th class="r">평균 무게 (g)</th><th class="r">최대 무게 (g)</th></tr></thead>
+            <tbody>${spBody}</tbody>
+            <tfoot>${spFoot}</tfoot>
+          </table>
+        </div>
+      </section>
+      <section class="rp-sec">
+        <h2 class="rp-sec-title">2. 시간대별(활성) 조과 현황</h2>
+        <div class="rp-table-wrap">
+          <table class="rp-table rp-table-time">
+            <colgroup><col style="width:40%"><col style="width:12%"><col style="width:10%"><col style="width:19%"><col style="width:19%"></colgroup>
+            <thead><tr><th class="l">시간대 (활성)</th><th class="r">마릿수</th><th class="r">비율</th><th class="r">총 무게 (g)</th><th class="r">평균 무게 (g)</th></tr></thead>
+            <tbody>${tBody}</tbody>
+            <tfoot>${tFoot}</tfoot>
+          </table>
+        </div>
+      </section>
+      <section class="rp-sec rp-sec-charts">
+        <h2 class="rp-sec-title">3. 조과 분포 시각화</h2>
+        <div class="rp-charts">
+          <div class="rp-chart-box">
+            <h3>어종별 조과 마릿수</h3>
+            <div class="rp-canvas-wrap" style="height:${innerH}px"><canvas id="repChartSpecies" role="img" aria-label="어종별 조과 마릿수 가로 막대 차트"></canvas></div>
+          </div>
+          <div class="rp-chart-box">
+            <h3>시간대별(활성) 마릿수 및 총 무게</h3>
+            <div class="rp-canvas-wrap" style="height:${innerH}px"><canvas id="repChartTime" role="img" aria-label="시간대별 마릿수 막대와 총 무게 선 차트"></canvas></div>
+          </div>
+        </div>
+      </section>
+    </div>`;
+}
+function updateReportHeadTexts() {
+  const model = state.report.model;
+  if (!model || !els.reportPaper) return;
+  const t = els.reportPaper.querySelector('#rpTitle');
+  const i = els.reportPaper.querySelector('#rpInfo');
+  if (t) t.textContent = reportTitleText(model.meta);
+  if (i) i.textContent = reportInfoText(model.meta);
+}
+function updateReport() {
+  if (!els.reportPaper) return;
+  const records = getFilteredRecords();
+  const def = reportDefaults(records);
+  const meta = state.report.meta, touched = state.report.touched;
+  for (const f of REPORT_FIELDS) if (!touched[f]) meta[f] = def[f];
+  if (!touched.trophy || meta.trophy == null) meta.trophy = def.trophy;
+  state.report.records = records;
+  state.report.model = buildReportModel(records, meta);
+  const ctl = { date: els.repDate, water: els.repWater, coord: els.repCoord, temp: els.repTemp, tackle: els.repTackle, bait: els.repBait };
+  for (const f of REPORT_FIELDS) {
+    const el = ctl[f];
+    if (!el) continue;
+    const v = meta[f] || '';
+    if (document.activeElement !== el && el.value !== v) el.value = v;
+  }
+  const total = state.records.length;
+  const filtered = !!(state.filters.q || state.filters.species || state.filters.spot || state.filters.weather);
+  if (els.reportScope) {
+    els.reportScope.textContent = records.length === 0
+      ? (total === 0 ? '아직 기록이 없습니다' : `조건에 맞는 기록이 없습니다 (전체 ${total}건)`)
+      : (filtered ? `검색·필터 결과 ${records.length}건 / 전체 ${total}건 기준` : `전체 ${records.length}건 기준 · 실시간 갱신`);
+  }
+  renderReportPaper();
+  drawReportCharts();
+  saveReportMeta();
+}
+function onReportInput(field, el) {
+  const meta = state.report.meta;
+  if (!meta) return;
+  const v = field === 'date' ? String(el.value || '') : String(el.value || '').trim();
+  meta[field] = v;
+  state.report.touched[field] = true;
+  state.report.model = buildReportModel(state.report.records, meta);
+  updateReportHeadTexts();
+  saveReportMeta();
+}
+function resetReportMeta() {
+  state.report.touched = { date: false, water: false, coord: false, temp: false, tackle: false, bait: false, trophy: false };
+  state.report.meta = { date: '', water: '', coord: '', temp: '', tackle: '', bait: '', trophy: 0 };
+  try { localStorage.removeItem(LS.reportMeta); } catch (e) {}
+  updateReport();
+  toast('출조 정보를 기록·HUD 값으로 다시 채웠습니다.', 'ok');
+}
+
+/* ---------- 차트 (고해상도 canvas · 외부 라이브러리 없음) ---------- */
+function rpNiceNum(rough) {
+  if (!(rough > 0) || !Number.isFinite(rough)) return 1;
+  const pow = Math.pow(10, Math.floor(Math.log10(rough)));
+  const frac = rough / pow;
+  const f = frac <= 1 ? 1 : frac <= 2 ? 2 : frac <= 2.5 ? 2.5 : frac <= 5 ? 5 : 10;
+  return f * pow;
+}
+function rpAxisTicks(maxVal, targetTicks, integer) {
+  const m = (Number.isFinite(maxVal) && maxVal > 0) ? maxVal : 0;
+  let step = rpNiceNum((m > 0 ? m : 1) / Math.max(1, targetTicks));
+  if (integer) step = Math.max(1, Math.ceil(step));
+  const max = step * Math.max(1, Math.ceil(m / step));
+  const ticks = [];
+  for (let i = 0; i * step <= max + step * 1e-6; i++) ticks.push(i * step);
+  if (ticks.length < 2) ticks.push(max || step);
+  return { ticks, max, step };
+}
+function rpTruncate(ctx, text, maxW) {
+  const s = String(text == null ? '' : text);
+  if (maxW <= 0) return '';
+  if (ctx.measureText(s).width <= maxW) return s;
+  let lo = 0, hi = s.length;
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    if (ctx.measureText(s.slice(0, mid) + '…').width <= maxW) lo = mid; else hi = mid - 1;
+  }
+  return lo > 0 ? s.slice(0, lo) + '…' : '…';
+}
+function drawSpeciesChart(ctx, x, y, w, h, model) {
+  ctx.save();
+  ctx.textBaseline = 'middle';
+  const rows = model.speciesRows || [];
+  if (!model.total || !rows.length) {
+    ctx.fillStyle = REPORT_COLOR.inkMute; ctx.font = rpFont(500, 12); ctx.textAlign = 'center';
+    ctx.fillText('기록이 없습니다', x + w / 2, y + h / 2);
+    ctx.restore(); return;
+  }
+  const n = rows.length;
+  ctx.font = rpFont(500, 10.5);
+  let maxLabel = 0;
+  for (const r of rows) maxLabel = Math.max(maxLabel, ctx.measureText(String(r.label)).width);
+  const labelW = Math.min(Math.max(42, maxLabel), Math.max(60, w * 0.34));
+  const plotL = x + 6 + labelW + 8;
+  const plotR = x + w - 10;
+  const plotT = y + 6;
+  const plotB = y + h - 32;
+  const plotW = Math.max(24, plotR - plotL);
+  const plotH = Math.max(24, plotB - plotT);
+  const rowH = plotH / n;
+  const maxCount = rows.reduce((m, r) => Math.max(m, r.count), 0);
+  const ticksN = Math.max(2, Math.min(6, Math.floor(plotW / 44)));
+  const ax = rpAxisTicks(maxCount, ticksN, true);
+  ctx.font = rpFont(400, 10);
+  ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+  for (const t of ax.ticks) {
+    const tx = plotL + (t / ax.max) * plotW;
+    ctx.strokeStyle = t === 0 ? REPORT_COLOR.axis : REPORT_COLOR.grid;
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(Math.round(tx) + 0.5, plotT); ctx.lineTo(Math.round(tx) + 0.5, plotB); ctx.stroke();
+    ctx.fillStyle = REPORT_COLOR.inkMute;
+    ctx.fillText(String(Math.round(t)), tx, plotB + 5);
+  }
+  const barH = Math.max(4, Math.min(15, rowH * 0.62));
+  ctx.textBaseline = 'middle';
+  rows.forEach((r, i) => {
+    const cy = plotT + (i + 0.5) * rowH;
+    ctx.font = rpFont(500, 10.5); ctx.textAlign = 'right'; ctx.fillStyle = REPORT_COLOR.ink;
+    ctx.fillText(rpTruncate(ctx, r.label, labelW), plotL - 7, cy + 0.5);
+    const bw = Math.max(1.5, (r.count / ax.max) * plotW);
+    ctx.fillStyle = REPORT_COLOR.bar;
+    ctx.fillRect(plotL, cy - barH / 2, bw, barH);
+  });
+  ctx.strokeStyle = REPORT_COLOR.axis; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(plotL, plotB + 0.5); ctx.lineTo(plotR + 0.5, plotB + 0.5); ctx.stroke();
+  ctx.font = rpFont(600, 10.5); ctx.fillStyle = REPORT_COLOR.chartTitle;
+  ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+  ctx.fillText('마릿수', plotL + plotW / 2, plotB + 19);
+  ctx.restore();
+}
+function drawTimeChart(ctx, x, y, w, h, model) {
+  ctx.save();
+  const rows = model.timeRows || [];
+  if (!model.total || !rows.length) {
+    ctx.fillStyle = REPORT_COLOR.inkMute; ctx.font = rpFont(500, 12); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText('기록이 없습니다', x + w / 2, y + h / 2);
+    ctx.restore(); return;
+  }
+  const hasW = model.hasWeight && model.maxTimeW > 0;
+  const padL = 40, padR = hasW ? 54 : 12, padT = 10, padB = 56;
+  const plotL = x + padL, plotR = x + w - padR, plotT = y + padT, plotB = y + h - padB;
+  const plotW = Math.max(30, plotR - plotL), plotH = Math.max(30, plotB - plotT);
+  const maxC = rows.reduce((m, r) => Math.max(m, r.count), 0);
+  const left = rpAxisTicks(maxC, 4, true);
+  const right = hasW ? rpAxisTicks(model.maxTimeW, 4, false) : null;
+  ctx.font = rpFont(400, 10); ctx.lineWidth = 1;
+  for (const t of left.ticks) {
+    const gy = plotB - (t / left.max) * plotH;
+    ctx.strokeStyle = t === 0 ? REPORT_COLOR.axis : REPORT_COLOR.grid;
+    ctx.beginPath(); ctx.moveTo(plotL, Math.round(gy) + 0.5); ctx.lineTo(plotR, Math.round(gy) + 0.5); ctx.stroke();
+    ctx.fillStyle = REPORT_COLOR.inkMute; ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+    ctx.fillText(String(Math.round(t)), plotL - 6, gy);
+  }
+  ctx.textAlign = 'left';
+  if (right && right.max > 0) {
+    for (const t of right.ticks) {
+      if (t > right.max + 1e-6) continue;
+      const gy = plotB - (t / right.max) * plotH;
+      ctx.fillStyle = REPORT_COLOR.inkMute;
+      ctx.fillText(fmtInt(t) + ' g', plotR + 6, gy);
+    }
+  } else {
+    ctx.fillStyle = REPORT_COLOR.inkMute;
+    ctx.fillText('0 g', plotR + 6, plotB);
+  }
+  const slot = plotW / rows.length;
+  const barW = Math.max(5, Math.min(34, slot * 0.52));
+  rows.forEach((r, i) => {
+    const cx = plotL + (i + 0.5) * slot;
+    const bh = (r.count / left.max) * plotH;
+    if (bh > 0) { ctx.fillStyle = REPORT_COLOR.bar; ctx.fillRect(cx - barW / 2, plotB - bh, barW, bh); }
+  });
+  if (right && right.max > 0) {
+    const ptY = (r) => Math.max(plotT - 2, Math.min(plotB, plotB - (r.wSum / right.max) * plotH));
+    ctx.strokeStyle = REPORT_COLOR.line; ctx.lineWidth = 2; ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+    ctx.beginPath();
+    rows.forEach((r, i) => {
+      const cx = plotL + (i + 0.5) * slot, py = ptY(r);
+      if (i === 0) ctx.moveTo(cx, py); else ctx.lineTo(cx, py);
+    });
+    ctx.stroke();
+    ctx.fillStyle = REPORT_COLOR.line;
+    rows.forEach((r, i) => {
+      const cx = plotL + (i + 0.5) * slot;
+      ctx.beginPath(); ctx.arc(cx, ptY(r), 2.4, 0, Math.PI * 2); ctx.fill();
+    });
+  }
+  ctx.font = rpFont(500, 10); ctx.textAlign = 'center'; ctx.textBaseline = 'top'; ctx.fillStyle = REPORT_COLOR.ink;
+  rows.forEach((r, i) => {
+    const cx = plotL + (i + 0.5) * slot;
+    ctx.fillText(rpTruncate(ctx, r.label, Math.max(18, slot - 2)), cx, plotB + 6);
+  });
+  ctx.font = rpFont(600, 10.5); ctx.fillStyle = REPORT_COLOR.chartTitle;
+  ctx.fillText('시간대', plotL + plotW / 2, plotB + 22);
+  ctx.save();
+  ctx.translate(x + 8, plotT + plotH / 2);
+  ctx.rotate(-Math.PI / 2);
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.font = rpFont(600, 10.5); ctx.fillStyle = REPORT_COLOR.chartTitle;
+  ctx.fillText('마릿수', 0, 0);
+  ctx.restore();
+  // legend
+  ctx.font = rpFont(500, 10.5);
+  const l1 = '마릿수', l2 = '총 무게 (g)';
+  const w1 = ctx.measureText(l1).width, w2 = ctx.measureText(l2).width;
+  const itemGap = 16, sw = 11, lw = 18, gap = 5;
+  const totalW = sw + gap + w1 + itemGap + lw + gap + w2;
+  let lx = plotL + Math.max(0, (plotW - totalW) / 2);
+  const ly = y + h - 9;
+  ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+  ctx.fillStyle = REPORT_COLOR.bar; ctx.fillRect(lx, ly - sw / 2, sw, sw);
+  lx += sw + gap; ctx.fillStyle = REPORT_COLOR.ink; ctx.fillText(l1, lx, ly + 0.5);
+  lx += w1 + itemGap;
+  ctx.strokeStyle = REPORT_COLOR.line; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(lx, ly); ctx.lineTo(lx + lw, ly); ctx.stroke();
+  ctx.fillStyle = REPORT_COLOR.line; ctx.beginPath(); ctx.arc(lx + lw / 2, ly, 2.4, 0, Math.PI * 2); ctx.fill();
+  lx += lw + gap; ctx.fillStyle = REPORT_COLOR.ink; ctx.fillText(l2, lx, ly + 0.5);
+  ctx.restore();
+}
+function drawReportCharts() {
+  const model = state.report.model;
+  if (!model || !els.reportPaper) return;
+  const dpr = Math.max(2, Math.min(3, window.devicePixelRatio || 1));
+  const targets = [['repChartSpecies', drawSpeciesChart], ['repChartTime', drawTimeChart]];
+  for (const [id, fn] of targets) {
+    const cv = els.reportPaper.querySelector('#' + id);
+    if (!cv) continue;
+    const wrap = cv.parentElement;
+    const cw = Math.floor(wrap.clientWidth || 0), ch = Math.floor(wrap.clientHeight || 0);
+    if (cw < 20 || ch < 20) continue;
+    cv.width = Math.round(cw * dpr);
+    cv.height = Math.round(ch * dpr);
+    const ctx = cv.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, cw, ch);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, cw, ch);
+    try { fn(ctx, 0, 0, cw, ch, model); } catch (e) { /* 차트 하나가 실패해도 페이지는 그대로 */ }
+  }
+}
+
+/* ---------- 리포트 PNG 내보내기 (전체 문서를 오프스크린 캔버스에 그림) ---------- */
+function reportCanvasHeight(model) {
+  const L = RP_LAYOUT;
+  const rows1 = Math.max(1, model.speciesRows.length);
+  const rows2 = Math.max(1, model.timeRows.length);
+  return Math.round(
+    L.BANNER_H + L.INFO_H + L.KPI_GAP + L.KPI_H + 18
+    + L.SEC_TITLE_H + L.HEAD_ROW_H + rows1 * L.ROW_H + L.TOTAL_ROW_H + L.SEC_GAP
+    + L.SEC_TITLE_H + L.HEAD_ROW_H + rows2 * L.ROW_H + L.TOTAL_ROW_H + L.SEC_GAP
+    + L.SEC_TITLE_H + reportChartBoxHeight(model) + L.BOTTOM
+  );
+}
+function reportSpeciesCols(W) {
+  const cw = W - RP_LAYOUT.M * 2;
+  const w = [90, 84, 130, 132, 132];
+  return [
+    { label: '어종', align: 'l', w: cw - w.reduce((a, b) => a + b, 0) },
+    { label: '마릿수', align: 'r', w: w[0] },
+    { label: '비율', align: 'r', w: w[1] },
+    { label: '총 무게 (g)', align: 'r', w: w[2] },
+    { label: '평균 무게 (g)', align: 'r', w: w[3] },
+    { label: '최대 무게 (g)', align: 'r', w: w[4] },
+  ];
+}
+function reportTimeCols(W) {
+  const cw = W - RP_LAYOUT.M * 2;
+  const w = [110, 100, 160, 166];
+  return [
+    { label: '시간대 (활성)', align: 'l', w: cw - w.reduce((a, b) => a + b, 0) },
+    { label: '마릿수', align: 'r', w: w[0] },
+    { label: '비율', align: 'r', w: w[1] },
+    { label: '총 무게 (g)', align: 'r', w: w[2] },
+    { label: '평균 무게 (g)', align: 'r', w: w[3] },
+  ];
+}
+function drawRpSectionTitle(ctx, y, text) {
+  const L = RP_LAYOUT;
+  ctx.save();
+  ctx.strokeStyle = REPORT_COLOR.secRule; ctx.lineWidth = 1.25;
+  ctx.beginPath(); ctx.moveTo(L.M, y + 0.5); ctx.lineTo(L.W - L.M, y + 0.5); ctx.stroke();
+  ctx.fillStyle = REPORT_COLOR.secTitle; ctx.font = rpFont(800, 16.5); ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+  ctx.fillText(text, L.M + 2, y + 20);
+  ctx.restore();
+  return y + L.SEC_TITLE_H;
+}
+function drawRpTable(ctx, x, y, w, cols, rows, totalRow) {
+  const L = RP_LAYOUT;
+  ctx.save();
+  ctx.fillStyle = REPORT_COLOR.headBg; ctx.fillRect(x, y, w, L.HEAD_ROW_H);
+  ctx.fillStyle = REPORT_COLOR.headInk; ctx.font = rpFont(700, 11); ctx.textBaseline = 'middle';
+  let cx = x;
+  for (const c of cols) {
+    if (c.align === 'r') { ctx.textAlign = 'center'; ctx.fillText(rpTruncate(ctx, c.label, c.w - 6), cx + c.w / 2, y + L.HEAD_ROW_H / 2 + 0.5); }
+    else { ctx.textAlign = 'left'; ctx.fillText(rpTruncate(ctx, c.label, c.w - 20), cx + 10, y + L.HEAD_ROW_H / 2 + 0.5); }
+    cx += c.w;
+  }
+  let ry = y + L.HEAD_ROW_H;
+  ctx.font = rpFont(500, 11.5);
+  rows.forEach((cells, ri) => {
+    ctx.fillStyle = ri % 2 === 0 ? REPORT_COLOR.rowEven : REPORT_COLOR.rowOdd;
+    ctx.fillRect(x, ry, w, L.ROW_H);
+    ctx.strokeStyle = REPORT_COLOR.rowLine; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(x, Math.round(ry + L.ROW_H) - 0.5); ctx.lineTo(x + w, Math.round(ry + L.ROW_H) - 0.5); ctx.stroke();
+    cx = x;
+    cells.forEach((cell, ci) => {
+      const c = cols[ci], s = String(cell == null ? '' : cell);
+      ctx.fillStyle = REPORT_COLOR.ink;
+      if (c.align === 'r') { ctx.textAlign = 'right'; ctx.fillText(s, cx + c.w - 8, ry + L.ROW_H / 2 + 0.5); }
+      else { ctx.textAlign = 'left'; ctx.fillText(rpTruncate(ctx, s, c.w - 20), cx + 10, ry + L.ROW_H / 2 + 0.5); }
+      cx += c.w;
+    });
+    ry += L.ROW_H;
+  });
+  if (totalRow) {
+    ctx.fillStyle = REPORT_COLOR.totalBg; ctx.fillRect(x, ry, w, L.TOTAL_ROW_H);
+    ctx.strokeStyle = REPORT_COLOR.totalLine; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(x, Math.round(ry) + 0.5); ctx.lineTo(x + w, Math.round(ry) + 0.5); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(x, Math.round(ry + L.TOTAL_ROW_H) - 0.5); ctx.lineTo(x + w, Math.round(ry + L.TOTAL_ROW_H) - 0.5); ctx.stroke();
+    ctx.font = rpFont(800, 11.5); ctx.fillStyle = REPORT_COLOR.ink;
+    cx = x;
+    totalRow.forEach((cell, ci) => {
+      const c = cols[ci], s = String(cell == null ? '' : cell);
+      if (c.align === 'r') { ctx.textAlign = 'right'; ctx.fillText(s, cx + c.w - 8, ry + L.TOTAL_ROW_H / 2 + 0.5); }
+      else { ctx.textAlign = 'left'; ctx.fillText(rpTruncate(ctx, s, c.w - 20), cx + 10, ry + L.TOTAL_ROW_H / 2 + 0.5); }
+      cx += c.w;
+    });
+    ry += L.TOTAL_ROW_H;
+  }
+  ctx.restore();
+  return ry;
+}
+function drawRpChartBox(ctx, bx, by, bw, bh, innerH, title, drawInner) {
+  ctx.save();
+  ctx.fillStyle = '#ffffff'; ctx.fillRect(bx, by, bw, bh);
+  ctx.strokeStyle = REPORT_COLOR.chartBox; ctx.lineWidth = 1;
+  ctx.strokeRect(bx + 0.5, by + 0.5, bw - 1, bh - 1);
+  ctx.fillStyle = REPORT_COLOR.chartTitle; ctx.font = rpFont(700, 13.5); ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+  ctx.fillText(rpTruncate(ctx, title, bw - 26), bx + 12, by + 21);
+  ctx.restore();
+  ctx.save();
+  drawInner(ctx, bx + 12, by + 38, bw - 24, innerH);
+  ctx.restore();
+}
+function buildReportCanvas(model, scale) {
+  scale = scale || 2;
+  const L = RP_LAYOUT, W = L.W, H = reportCanvasHeight(model);
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(W * scale);
+  canvas.height = Math.round(H * scale);
+  const ctx = canvas.getContext('2d');
+  ctx.setTransform(scale, 0, 0, scale, 0, 0);
+  ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, W, H);
+  const m = model.meta;
+  // 표지 배너
+  ctx.fillStyle = REPORT_COLOR.banner; ctx.fillRect(0, 0, W, L.BANNER_H);
+  ctx.fillStyle = '#ffffff'; ctx.font = rpFont(800, 23); ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+  ctx.fillText(reportTitleText(m), L.M + 4, L.BANNER_H / 2 + 1, W - (L.M + 4) * 2);
+  // 출조 정보 줄
+  const iy = L.BANNER_H;
+  ctx.fillStyle = REPORT_COLOR.infoBg; ctx.fillRect(0, iy, W, L.INFO_H);
+  ctx.strokeStyle = REPORT_COLOR.infoLine; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(0, iy + L.INFO_H - 0.5); ctx.lineTo(W, iy + L.INFO_H - 0.5); ctx.stroke();
+  ctx.fillStyle = REPORT_COLOR.infoInk; ctx.font = rpFont(500, 11.5);
+  ctx.fillText(reportInfoText(m), L.M + 4, iy + L.INFO_H / 2 + 0.5, W - (L.M + 4) * 2);
+  // KPI
+  let y = iy + L.INFO_H + L.KPI_GAP;
+  const kx = L.M, kw = W - L.M * 2, kh = L.KPI_H;
+  ctx.fillStyle = REPORT_COLOR.kpiBg; ctx.fillRect(kx, y, kw, kh);
+  ctx.strokeStyle = REPORT_COLOR.kpiLine; ctx.lineWidth = 1;
+  ctx.strokeRect(kx + 0.5, y + 0.5, kw - 1, kh - 1);
+  const kpiItems = reportKpiItems(model).concat([{ label: '트로피', num: fmtInt(model.kpi.trophy), unit: '마리' }]);
+  const colW = kw / kpiItems.length;
+  kpiItems.forEach((it, i) => {
+    const cx = kx + (i + 0.5) * colW;
+    if (i > 0) {
+      ctx.strokeStyle = REPORT_COLOR.kpiLine;
+      ctx.beginPath(); ctx.moveTo(Math.round(kx + i * colW) + 0.5, y + 1); ctx.lineTo(Math.round(kx + i * colW) + 0.5, y + kh - 1); ctx.stroke();
+    }
+    ctx.font = rpFont(600, 11.5); ctx.fillStyle = REPORT_COLOR.kpiLabel; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(it.label, cx, y + 20);
+    ctx.fillStyle = REPORT_COLOR.kpiValue;
+    if (it.num == null) {
+      ctx.font = rpFont(800, 19); ctx.fillText('—', cx, y + 43);
+    } else {
+      ctx.font = rpFont(800, 19);
+      const nw = ctx.measureText(it.num).width;
+      ctx.font = rpFont(700, 12);
+      const uw = it.unit ? ctx.measureText(' ' + it.unit).width : 0;
+      const sx = cx - (nw + uw) / 2;
+      ctx.textAlign = 'left';
+      ctx.font = rpFont(800, 19); ctx.fillText(it.num, sx, y + 43);
+      if (it.unit) { ctx.font = rpFont(700, 12); ctx.fillText(' ' + it.unit, sx + nw, y + 44); }
+    }
+  });
+  y += kh + 18;
+  // 1. 어종별
+  y = drawRpSectionTitle(ctx, y, '1. 어종별 조과 요약');
+  const spCells = model.speciesRows.length
+    ? model.speciesRows.map(r => [r.label, fmtInt(r.count), fmtPct(r.pct), fmtGramCell(r.wCount ? r.wSum : null), fmtGramCell(r.avgW), fmtGramCell(r.maxW)])
+    : [['기록이 없습니다.', '', '', '', '', '']];
+  const st = model.speciesTotal;
+  y = drawRpTable(ctx, L.M, y, W - L.M * 2, reportSpeciesCols(W), spCells,
+    ['합계 / 전체', fmtInt(st.count), fmtPct(st.pct), fmtGramCell(st.wCount ? st.wSum : null), fmtGramCell(st.avgW), fmtGramCell(st.maxW)]);
+  y += L.SEC_GAP;
+  // 2. 시간대별
+  y = drawRpSectionTitle(ctx, y, '2. 시간대별(활성) 조과 현황');
+  const tCells = model.timeRows.map(r => [r.label, fmtInt(r.count), fmtPct(r.pct), fmtGramCell(r.wCount ? r.wSum : null), fmtGramCell(r.avgW)]);
+  const tt = model.timeTotal;
+  y = drawRpTable(ctx, L.M, y, W - L.M * 2, reportTimeCols(W), tCells,
+    ['합계 / 전체', fmtInt(tt.count), fmtPct(tt.pct), fmtGramCell(tt.wCount ? tt.wSum : null), fmtGramCell(tt.avgW)]);
+  y += L.SEC_GAP;
+  // 3. 시각화
+  y = drawRpSectionTitle(ctx, y, '3. 조과 분포 시각화');
+  const boxH = reportChartBoxHeight(model), innerH = Math.max(160, boxH - 50);
+  const boxW = (W - L.M * 2 - L.CHART_GAP) / 2;
+  drawRpChartBox(ctx, L.M, y, boxW, boxH, innerH, '어종별 조과 마릿수', (c, ix, iy2, iw, ih) => drawSpeciesChart(c, ix, iy2, iw, ih, model));
+  drawRpChartBox(ctx, L.M + boxW + L.CHART_GAP, y, boxW, boxH, innerH, '시간대별(활성) 마릿수 및 총 무게', (c, ix, iy2, iw, ih) => drawTimeChart(c, ix, iy2, iw, ih, model));
+  return canvas;
+}
+function syncTrophyFromDom() {
+  const inp = els.reportPaper && els.reportPaper.querySelector('#repTrophy');
+  if (inp && state.report.meta) {
+    const v = Math.max(0, Math.round(+inp.value || 0));
+    state.report.meta.trophy = v;
+    if (state.report.model) { state.report.model.meta.trophy = v; state.report.model.kpi.trophy = v; }
+  }
+}
+function exportReportPng() {
+  if (!state.report.model) return;
+  try {
+    syncTrophyFromDom();
+    const canvas = buildReportCanvas(state.report.model, 2);
+    const finish = (blob) => {
+      if (!blob) { toast('리포트 이미지를 만들지 못했습니다.', 'err'); return; }
+      const url = URL.createObjectURL(blob);
+      const m = state.report.meta || {};
+      const p = reportDateParts(m.date);
+      const n = new Date();
+      const d = p || { y: n.getFullYear(), m: n.getMonth() + 1, d: n.getDate() };
+      const water = String(m.water || '조과').replace(/[\\/:*?"<>|]/g, '').replace(/\s+/g, '_').slice(0, 30) || '조과';
+      const a = document.createElement('a');
+      a.href = url; a.download = `RF4_조과요약_${d.y}${pad2(d.m)}${pad2(d.d)}_${water}.png`;
+      a.style.display = 'none';
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(() => { try { a.remove(); URL.revokeObjectURL(url); } catch (e) {} }, 1200);
+      toast('리포트 이미지(PNG)를 저장했습니다.', 'ok');
+    };
+    if (canvas.toBlob) canvas.toBlob(b => finish(b), 'image/png');
+    else {
+      const a = document.createElement('a');
+      a.href = canvas.toDataURL('image/png');
+      a.download = `RF4_조과요약_${stamp()}.png`;
+      document.body.appendChild(a); a.click();
+      setTimeout(() => { try { a.remove(); } catch (e) {} }, 800);
+      toast('리포트 이미지(PNG)를 저장했습니다.', 'ok');
+    }
+  } catch (e) {
+    toast('리포트 이미지를 만들지 못했습니다: ' + ((e && e.message) || e), 'err', 4500);
+  }
+}
+
+/* --------------------------------------------------------------------------
    17) 이벤트 연결 · 초기화
    -------------------------------------------------------------------------- */
 function fillSelects() {
@@ -3099,6 +4141,7 @@ function applySettingsToUI() {
   els.rngSens.value = state.settings.sensitivity; els.sensVal.textContent = state.settings.sensitivity;
   els.selLang.value = state.settings.lang;
   els.chkCompass.checked = state.settings.compass !== false;
+  updateSoundUI();
   setFormDefaults();
 }
 let filterTimer = null;
@@ -3111,7 +4154,12 @@ function bindEvents() {
   els.helpDlg.addEventListener('click', e => { if (e.target === els.helpDlg) els.helpDlg.close(); });
 
   // 자동 기록
-  els.btnShare.addEventListener('click', () => { if (CAP.active) stopShare('공유를 중지했습니다.'); else startShare(false); });
+  els.btnShare.addEventListener('click', () => { ensureAudioContext(); if (CAP.active) stopShare('공유를 중지했습니다.'); else startShare(false); });
+  if (els.btnSound) els.btnSound.addEventListener('click', toggleSound);
+  if (els.rngSoundVol) {
+    els.rngSoundVol.addEventListener('input', onSoundVolumeInput);
+    els.rngSoundVol.addEventListener('change', onSoundVolumeChange);
+  }
   els.btnDemo.addEventListener('click', () => startShare(true));
   els.chkLowSpec.addEventListener('change', () => {
     state.settings.lowSpec = els.chkLowSpec.checked; saveSettings();
@@ -3272,11 +4320,39 @@ function bindEvents() {
   els.calibOcrTest.addEventListener('click', runCalibOcrTest);
   els.calibSave.addEventListener('click', saveCalib);
 
+  // 조과 요약 리포트(오른쪽 열 실시간 패널)
+  [['date', els.repDate], ['water', els.repWater], ['coord', els.repCoord], ['temp', els.repTemp], ['tackle', els.repTackle], ['bait', els.repBait]].forEach(([field, el]) => {
+    if (!el) return;
+    el.addEventListener('input', () => onReportInput(field, el));
+  });
+  if (els.reportPaper) {
+    els.reportPaper.addEventListener('input', e => {
+      const t = e.target;
+      if (t && t.id === 'repTrophy') {
+        const v = Math.max(0, Math.round(+t.value || 0));
+        state.report.touched.trophy = true;
+        state.report.meta.trophy = v;
+        if (state.report.model) { state.report.model.meta.trophy = v; state.report.model.kpi.trophy = v; }
+        saveReportMeta();
+      }
+    });
+  }
+  if (els.btnReportPng) els.btnReportPng.addEventListener('click', exportReportPng);
+  if (els.btnReportPngTop) els.btnReportPngTop.addEventListener('click', exportReportPng);
+  if (els.btnReportPrint) els.btnReportPrint.addEventListener('click', () => window.print());
+  if (els.btnReportReset) els.btnReportReset.addEventListener('click', resetReportMeta);
+  let reportResizeTimer = null;
+  window.addEventListener('resize', () => {
+    clearTimeout(reportResizeTimer);
+    reportResizeTimer = setTimeout(drawReportCharts, 140);
+  });
+
   window.addEventListener('beforeunload', () => { try { if (CAP.track) CAP.track.stop(); } catch (e) {} });
 }
 
 function init() {
   fillSelects();
+  loadReportMeta();
   populateFishList();
   buildCropBoxes();
   buildCalibFields();
