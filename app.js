@@ -1009,10 +1009,53 @@ function openClipViewer(id) {
 }
 
 /* --------------------------------------------------------------------------
-   8) 📺 자동 인식 — 화면 공유 (약 0.12초마다 조과 창 확인 → 즉시 크롭)
+   8) 📺 자동 인식 — 화면 공유 (약 0.08초마다 조과 창 확인 → 즉시 크롭)
    -------------------------------------------------------------------------- */
-const CATCH_LOOP_MS = 40;
-const POPUP_CHECK_MS = 120;      // 조과 창 확인 주기 (~120ms)
+/* 백그라운드 탭에서도 빠르게 깨어나는 인라인 Web Worker 타이머
+   — Chrome 은 게임(RF4)이 앞에 있으면 뒤로 밀린 탭의 메인 스레드 setInterval/setTimeout 을
+     1초(이상)로 조여 버린다. Web Worker 안의 setInterval 은 그대로 동작하므로
+     조과 창 감시를 진짜 ~80ms 주기로 유지한다. (워커를 못 만들면 setInterval 로 폴백) */
+const WORKER_TICK_MS = 80;       // 인라인 Web Worker 타이머 기본 틱 (~0.08초)
+function startTickTimer(onTick, tickMs) {
+  const ms = Math.max(10, Math.round(+tickMs || WORKER_TICK_MS));
+  let worker = null, url = null, intervalId = null;
+  const fire = () => {
+    try {
+      const r = onTick();
+      if (r && typeof r.catch === 'function') r.catch(err => console.error(err));
+    } catch (err) { console.error(err); }
+  };
+  const startInterval = () => {
+    if (intervalId != null) return;
+    intervalId = setInterval(fire, ms);
+  };
+  const cleanupWorker = () => {
+    if (worker) { try { worker.onmessage = null; worker.onerror = null; worker.terminate(); } catch (e) {} worker = null; }
+    if (url) { try { URL.revokeObjectURL(url); } catch (e) {} url = null; }
+  };
+  try {
+    const src = `setInterval(function(){postMessage(1)},${ms});`;
+    url = URL.createObjectURL(new Blob([src], { type: 'text/javascript' }));
+    worker = new Worker(url);
+    worker.onmessage = fire;
+    worker.onerror = () => { cleanupWorker(); startInterval(); }; // CSP 등으로 워커를 못 쓰면 메인 스레드 타이머로 폴백
+  } catch (e) {
+    cleanupWorker();
+    startInterval();
+  }
+  return {
+    tickMs: ms,
+    get kind() { return worker ? 'worker' : (intervalId != null ? 'interval' : 'stopped'); },
+    stop() { cleanupWorker(); if (intervalId != null) { clearInterval(intervalId); intervalId = null; } },
+  };
+}
+function stopTickTimer(t) {
+  if (!t) return;
+  if (typeof t.stop === 'function') { try { t.stop(); } catch (e) {} }
+  else { try { clearInterval(t); } catch (e) {} }
+}
+const CATCH_LOOP_MS = WORKER_TICK_MS;   // 화면 공유 감시 틱 주기 (~80ms, Web Worker 타이머)
+const POPUP_CHECK_MS = 70;       // 조과 창 최소 확인 간격 (~70ms — 매 틱 확인)
 const POPUP_SETTLE_MS = 320;     // 같은 조과 창이 뜬 직후 페이드인 구간
 const CAP = {
   active: false, mode: '', stream: null, track: null, timer: null,
@@ -1091,12 +1134,12 @@ async function startShare() {
   updateShareUI();
   logCapture('화면 공유를 시작했습니다. 조과 창이 뜨는 순간 0.01초 만에 잘라 저장합니다.', 'ok');
   toast('📺 화면 공유 시작 — 조과 창이 뜨면 0.01초 만에 잘라 저장합니다.', 'ok', 3000);
-  clearInterval(CAP.timer);
-  CAP.timer = setInterval(loopTick, CATCH_LOOP_MS);
+  stopTickTimer(CAP.timer);
+  CAP.timer = startTickTimer(loopTick, CATCH_LOOP_MS);
 }
 function stopShare(msg) {
   if (!CAP.active && !CAP.stream) return;
-  clearInterval(CAP.timer); CAP.timer = null;
+  stopTickTimer(CAP.timer); CAP.timer = null;
   try { if (CAP.track) CAP.track.stop(); } catch (e) {}
   try { if (CAP.stream) CAP.stream.getTracks().forEach(t => t.stop()); } catch (e) {}
   try { els.shareVideo.pause(); } catch (e) {}
@@ -1329,14 +1372,14 @@ async function startFolderWatch() {
   CAP.frameInfo = '';
   resetCaptureState();
   updateShareUI();
-  clearInterval(WATCH.timer);
-  WATCH.timer = setInterval(watchTick, WATCH_POLL_MS);
+  stopTickTimer(WATCH.timer); WATCH.timer = null;
+  WATCH.timer = startTickTimer(watchTick, WATCH_POLL_MS);
   logCapture(`F12 스샷 폴더 감시를 시작했습니다 — ‘${WATCH.name}’ 폴더에 이미 있던 스샷 ${WATCH.baseline}장은 건너뛰고, 지금부터 새로 저장되는 스샷만 스냅합니다.`, 'ok');
   toast(`📁 ‘${WATCH.name}’ 감시 시작 — 기존 스샷 ${WATCH.baseline}장은 건너뛰고 새 스샷만 스냅합니다.`, 'ok', 4200);
 }
 function stopFolderWatch(msg) {
   if (!WATCH.active && !WATCH.timer) return;
-  clearInterval(WATCH.timer); WATCH.timer = null;
+  stopTickTimer(WATCH.timer); WATCH.timer = null;
   WATCH.active = false; WATCH.dir = null; WATCH.queue = []; WATCH.busy = false;
   CAP.sessionId++;
   updateShareUI();
