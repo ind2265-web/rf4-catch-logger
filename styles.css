@@ -501,3 +501,85 @@ dialog.modal::backdrop { background: rgba(3, 8, 11, .74); backdrop-filter: blur(
 @media (prefers-reduced-motion: reduce) {
   * { animation-duration: .001ms !important; transition-duration: .001ms !important; }
 }
+
+/* ==========================================================================
+   메모장 UI (기본 화면) — 깔끔한 조과 노트
+   ========================================================================== */
+.np-topbar { display: flex; flex-direction: column; gap: 6px; padding: 8px clamp(10px, 2vw, 22px); }
+.np-top { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; width: 100%; }
+.np-top .brand { margin-right: 0; gap: 9px; }
+.np-top .brand-text h1 { font-size: 18px; }
+.np-controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; flex: 1 1 380px; min-width: 0; }
+.np-controls .rec-dot { margin-top: 0; }
+.np-share { min-height: 34px; padding: 5px 12px; font-size: 13px; border-radius: 9px; width: auto; }
+.np-water { width: auto; min-width: 126px; max-width: 180px; min-height: 34px; padding: 4px 26px 4px 9px; font-size: 12.5px; font-weight: 700; border-color: var(--line-2); background-color: var(--panel-3); }
+.np-hudline { font-size: 12px; color: var(--ink-2); font-family: var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; padding: 4px 9px; border-radius: 999px; background: rgba(255, 255, 255, .03); border: 1px solid var(--line); }
+.np-actions { display: flex; gap: 5px; flex-wrap: wrap; margin-left: auto; }
+.np-actions .btn.small { min-height: 32px; padding: 4px 9px; font-size: 12px; }
+.np-status { display: flex; gap: 6px; flex-wrap: wrap; }
+.np-status .pill { padding: 2px 9px; font-size: 11.5px; }
+
+.np-layout { display: flex; flex-direction: column; gap: 12px; max-width: 980px; margin: 0 auto; padding: 16px clamp(10px, 2vw, 22px) 20px; align-items: stretch; }
+.notepad-card { padding: 16px 18px 12px; }
+.np-card-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
+.np-card-head h2 { font-size: 19px; font-weight: 800; letter-spacing: -.01em; }
+.np-table-wrap { border: none; background: transparent; overflow-x: auto; }
+#recordsTable.notepad { min-width: 0; width: 100%; border-collapse: collapse; font-size: 14px; }
+#recordsTable.notepad thead th { position: static; padding: 4px 8px 7px; background: transparent; border-bottom: 1px solid var(--line); color: var(--mute); font-size: 11px; font-weight: 700; letter-spacing: .02em; }
+#recordsTable.notepad thead th.np-time { width: 78px; }
+#recordsTable.notepad thead th.np-weight, #recordsTable.notepad thead th.np-play { text-align: right; }
+#recordsTable.notepad tbody tr { border-bottom: 1px solid rgba(255, 255, 255, .055); cursor: pointer; }
+#recordsTable.notepad tbody tr:last-child { border-bottom: none; }
+#recordsTable.notepad tbody tr:hover { background: rgba(255, 255, 255, .035); }
+#recordsTable.notepad tbody tr.selected { background: rgba(246, 181, 66, .12); box-shadow: inset 3px 0 0 var(--amber); }
+#recordsTable.notepad td { padding: 11px 8px; vertical-align: middle; }
+#recordsTable.notepad td.np-time { font-family: var(--mono); font-size: 14px; color: var(--ink-2); white-space: nowrap; font-variant-numeric: tabular-nums; }
+#recordsTable.notepad td.np-fish { font-weight: 700; font-size: 15.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 340px; }
+#recordsTable.notepad td.np-weight { font-family: var(--mono); font-weight: 700; font-size: 14.5px; color: var(--amber-2); text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+#recordsTable.notepad td.np-play { font-family: var(--mono); font-size: 13.5px; color: var(--mute); text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+#recordsTable.notepad td.row-actions { width: 1%; padding-left: 4px; }
+#recordsTable.notepad .row-actions .icon-btn { width: 30px; height: 30px; font-size: 13px; }
+.np-table-wrap .empty-state { border: 1px dashed var(--line-2); border-radius: 12px; }
+
+.np-filters { margin-top: 8px; border-top: 1px solid rgba(255, 255, 255, .05); padding-top: 6px; }
+.np-filters summary { cursor: pointer; font-size: 12px; color: var(--mute); padding: 3px 2px; }
+.np-filters[open] summary { margin-bottom: 8px; }
+.np-tip { font-size: 11px; }
+.np-foot-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+.table-foot { flex-wrap: wrap; }
+
+/* 접힌 보조 패널 */
+.details-card { padding: 0; overflow: hidden; }
+.details-card > summary { list-style: none; cursor: pointer; padding: 12px 16px; display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; font-weight: 700; }
+.details-card > summary::-webkit-details-marker { display: none; }
+.details-card > summary::before { content: "▸"; color: var(--mute); font-size: 12px; }
+.details-card[open] > summary::before { content: "▾"; }
+.details-card[open] > summary { border-bottom: 1px solid var(--line); }
+.details-title { font-size: 14.5px; font-weight: 800; color: var(--ink); }
+.details-hint { font-size: 11.5px; font-weight: 400; color: var(--mute); }
+.details-body { padding: 12px 16px 16px; }
+.form-card .details-body { padding-top: 8px; }
+.np-form-cancel { display: flex; justify-content: flex-end; margin-bottom: 4px; }
+.np-form-cancel:has(button[hidden]) { display: none; }
+.form-card.editing { border-color: var(--amber); box-shadow: 0 0 0 1px rgba(246, 181, 66, .35), var(--shadow); }
+
+.card { box-shadow: 0 6px 18px rgba(0, 0, 0, .18); }
+.capture-card .btn.big { width: auto; min-height: 38px; padding: 6px 14px; font-size: 13.5px; }
+.capture-card .help { margin-top: 8px; }
+.capture-card #btnDemo { margin-top: 2px; }
+.footer { padding-bottom: 22px; }
+
+@media (max-width: 640px) {
+  .np-top .brand-text h1 { font-size: 16px; }
+  .np-actions { margin-left: 0; }
+  .np-hudline { white-space: normal; }
+}
+@media (max-width: 560px) {
+  #recordsTable.notepad td { padding: 9px 5px; }
+  #recordsTable.notepad td.np-fish { font-size: 13.5px; max-width: 118px; }
+  #recordsTable.notepad td.np-time { font-size: 12px; }
+  #recordsTable.notepad td.np-weight { font-size: 12.5px; }
+  #recordsTable.notepad td.np-play { font-size: 11.5px; }
+  #recordsTable.notepad thead th { font-size: 10px; padding: 4px 5px 6px; }
+  #recordsTable.notepad .row-actions .icon-btn { width: 26px; height: 26px; font-size: 11px; }
+}

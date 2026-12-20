@@ -11,7 +11,7 @@
 /* --------------------------------------------------------------------------
    1) 상수
    -------------------------------------------------------------------------- */
-const APP_VERSION = '1.0.0';
+const APP_VERSION = '1.1.0';
 const TESSERACT_CDN = 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';
 const WEATHERS = ['맑음', '구름 조금', '흐림', '소나기', '비', '폭우', '뇌우', '안개'];
 const LS = {
@@ -144,6 +144,7 @@ const els = {};
   'calibDlg', 'calibFrameInfo', 'calibClose', 'calibStage', 'calibBg', 'calibEmpty', 'calibPreset', 'calibApplyPreset',
   'calibFields', 'calibRefresh', 'calibSample', 'calibOcrTest', 'calibReset', 'calibResult', 'calibSave',
   'helpDlg', 'helpClose', 'helpOk', 'toasts', 'shareVideo',
+  'hudLine', 'btnToggleMap', 'btnCopyAll', 'mapCard', 'captureCard', 'formCard',
 ].forEach(id => { els[id] = $id(id); });
 
 /* --------------------------------------------------------------------------
@@ -249,6 +250,23 @@ function shortTime(r) {
   const rt = String(r.realTime || '');
   if (rt.length >= 16) return rt.slice(5, 16);
   return rt.slice(0, 16) || '—';
+}
+/* 잡은 시각 — 실제 시계 기준 HH:MM (예: 18:15) */
+function clockOf(r) {
+  const d = new Date(r.createdAt);
+  if (isNaN(d)) return '—';
+  return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+}
+/* 플레이 시간 — 화면 공유를 시작한 뒤 흐른 시간 (예: 00:14:32) */
+function fmtPlayTime(sec) {
+  if (sec == null || !Number.isFinite(+sec)) return '—';
+  sec = Math.max(0, Math.round(+sec));
+  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+  return `${pad2(h)}:${pad2(m)}:${pad2(s)}`;
+}
+/* 메모장·카톡에 붙여넣기 좋은 한 줄 형식: 잡은 시간 · 물고기 이름 · 무게 · 플레이 시간 */
+function recordLine(r) {
+  return `${clockOf(r)} · ${r.fish} · ${fmtW(r.weightG)}` + (r.playTimeSec != null ? ` · 플레이 ${fmtPlayTime(r.playTimeSec)}` : '');
 }
 function downloadFile(filename, content, mime) {
   const blob = new Blob([content], { type: mime || 'text/plain;charset=utf-8' });
@@ -377,6 +395,7 @@ function sanitizeRecord(r) {
     fish: fish.slice(0, 60),
     weightG: numOrNull(r.weightG, v => v > 0 && v < 1000000),
     lengthCm: numOrNull(r.lengthCm, v => v > 0 && v < 1000),
+    playTimeSec: numOrNull(r.playTimeSec, v => v >= 0 && v < 86400 * 7),
     x: numOrNull(r.x), y: numOrNull(r.y),
     direction: r.direction != null && Number.isFinite(+r.direction) ? ((+r.direction % 360) + 360) % 360 : null,
     gameTime: clockText(r.gameTime) || null,
@@ -564,20 +583,20 @@ function parseCatchText(text) {
   if (weightG == null) weightG = recoverWeight(t, lengthCm);
   const rawName = extractFishName(t);
   const sn = snapSpecies(rawName);
-  return { name: sn.name, rawName: sn.raw, snapped: sn.snapped, matchScore: sn.score || null, weightG, lengthCm };
+  return { name: sn.name, rawName: sn.raw, snapped: sn.snapped, matched: !!sn.matched, exact: !!sn.exact, matchScore: sn.score || null, weightG, lengthCm };
 }
 
 /* 한국어 어종 사전(species-ko.js)으로 이름을 보정한다. 사전이 없으면 원문 그대로. */
 function snapSpecies(rawName) {
-  if (!rawName) return { name: rawName, raw: rawName, snapped: false, matched: false, score: 0 };
+  if (!rawName) return { name: rawName, raw: rawName, snapped: false, matched: false, exact: false, score: 0 };
   const sp = window.RF4Species;
-  if (!sp || typeof sp.match !== 'function') return { name: rawName, raw: rawName, snapped: false, matched: false, score: 0 };
+  if (!sp || typeof sp.match !== 'function') return { name: rawName, raw: rawName, snapped: false, matched: false, exact: false, score: 0 };
   try {
     const m = sp.match(rawName);
     const finalName = m.matched ? m.name : rawName;
     return { name: finalName, raw: rawName, snapped: !!(m.matched && finalName !== rawName), matched: !!m.matched, exact: !!m.exact, score: m.score || 0 };
   } catch (e) {
-    return { name: rawName, raw: rawName, snapped: false, matched: false, score: 0 };
+    return { name: rawName, raw: rawName, snapped: false, matched: false, exact: false, score: 0 };
   }
 }
 function parseHud(topText, bottomText) {
@@ -595,14 +614,19 @@ function parseHud(topText, bottomText) {
 /* --------------------------------------------------------------------------
    7) OCR 엔진 (Tesseract.js, CDN 동적 로드)
    -------------------------------------------------------------------------- */
+/* 한 번의 OCR 작업이 이 시간을 넘기면 ‘멈춘 것’으로 보고 워커를 정리한다.
+   (Tesseract 워커가 오류·메모리 문제로 응답을 멈추면 Promise 가 영영 끝나지 않아
+    자동 기록(busy)이 통째로 잠기는 일이 있었다) */
+const OCR_JOB_TIMEOUT_MS = 20000;
 const OCR = {
   status: 'idle', // idle | loading | ready | busy | error
   errorMsg: '', progress: 0, loading: null, worker: null, lang: null, currentPsm: null,
-  queue: [], pumping: false,
+  queue: [], pumping: false, _recovering: false,
 
   async ensure(lang) {
     lang = lang || state.settings.lang;
     if (this.status === 'ready' && this.lang === lang && this.worker) return;
+    if (this.status === 'busy' && this.lang === lang && this.worker) return;
     if (this.loading) {
       try { await this.loading; } catch (e) { /* 아래에서 상태로 판단 */ }
       if (this.status === 'ready' && this.lang === lang && this.worker) return;
@@ -653,39 +677,77 @@ const OCR = {
     // psm 을 안 주면 기본 6(여러 줄 블록)으로 되돌린다.
     const p = priority || 0;
     const psm = (opts && opts.psm) ? String(opts.psm) : '6';
+    const timeoutMs = (opts && opts.timeoutMs) ? opts.timeoutMs : OCR_JOB_TIMEOUT_MS;
     return new Promise((resolve, reject) => {
-      const job = { canvas, priority: p, psm, resolve, reject };
+      const job = { canvas, priority: p, psm, timeoutMs, resolve, reject };
       if (p > 0) this.queue.unshift(job); else this.queue.push(job);
       this._pump();
     });
   },
 
+  _withTimeout(promise, ms, label) {
+    return new Promise((resolve, reject) => {
+      let done = false;
+      const t = setTimeout(() => {
+        if (done) return; done = true;
+        const err = new Error('OCR 시간 초과 (' + (label || 'job') + ')');
+        err.__ocrTimeout = true; reject(err);
+      }, ms || OCR_JOB_TIMEOUT_MS);
+      Promise.resolve(promise).then(v => {
+        if (done) return; done = true; clearTimeout(t); resolve(v);
+      }, e => { if (done) return; done = true; clearTimeout(t); reject(e); });
+    });
+  },
+
+  /* 응답이 멈춘 워커를 버린다. 다음 OCR.ensure() 가 새 워커를 만든다 */
+  _recoverSoon() {
+    if (this._recovering) return;
+    const old = this.worker;
+    this.worker = null; this.lang = null; this.currentPsm = null;
+    if (this.status !== 'loading') this.status = 'idle';
+    updateOcrPill();
+    if (!old) return;
+    this._recovering = true;
+    this._withTimeout(old.terminate(), 3000, 'terminate').catch(() => {}).then(() => { this._recovering = false; });
+  },
+
   async _pump() {
     if (this.pumping) return;
-    if (!this.worker) {
-      try { await this.ensure(); }
-      catch (e) { const q = this.queue.splice(0); q.forEach(j => j.reject(e)); return; }
-    }
-    this.pumping = true;
-    while (this.queue.length) {
-      const job = this.queue.shift();
-      if (!this.worker) { job.reject(new Error('OCR 엔진이 준비되지 않았습니다.')); continue; }
-      const prevStatus = this.status;
-      if (this.status === 'ready') { this.status = 'busy'; updateOcrPill(); }
-      try {
-        if (job.psm && this.currentPsm !== job.psm) {
-          await this.worker.setParameters({ tessedit_pageseg_mode: job.psm, preserve_interword_spaces: '1', user_defined_dpi: '300' });
-          this.currentPsm = job.psm;
+    this.pumping = true; // await 보다 먼저 세팅해야 동시 호출로 두 개의 루프가 생기지 않는다
+    try {
+      while (this.queue.length) {
+        if (!this.worker) {
+          try { await this.ensure(); }
+          catch (e) { const q = this.queue.splice(0); q.forEach(j => j.reject(e)); return; }
         }
-        const res = await this.worker.recognize(job.canvas);
-        const data = (res && res.data) ? res.data : {};
-        job.resolve({ text: String(data.text || '').trim(), confidence: typeof data.confidence === 'number' ? data.confidence : 0 });
-      } catch (e) { job.reject(e); }
-      finally { try { job.canvas.width = 0; job.canvas.height = 0; } catch (e) {} }
-      this.status = prevStatus === 'busy' ? 'ready' : (this.worker ? 'ready' : 'idle');
-      updateOcrPill();
+        const job = this.queue.shift();
+        if (!this.worker) { job.reject(new Error('OCR 엔진이 준비되지 않았습니다.')); continue; }
+        const prevStatus = this.status;
+        if (this.status === 'ready') { this.status = 'busy'; updateOcrPill(); }
+        try {
+          if (job.psm && this.currentPsm !== job.psm) {
+            await this._withTimeout(this.worker.setParameters({ tessedit_pageseg_mode: job.psm, preserve_interword_spaces: '1', user_defined_dpi: '300' }), job.timeoutMs, 'setParameters');
+            this.currentPsm = job.psm;
+          }
+          const res = await this._withTimeout(this.worker.recognize(job.canvas), job.timeoutMs, 'recognize');
+          const data = (res && res.data) ? res.data : {};
+          job.resolve({ text: String(data.text || '').trim(), confidence: typeof data.confidence === 'number' ? data.confidence : 0 });
+        } catch (e) {
+          job.reject(e);
+          if (e && e.__ocrTimeout) { this._recoverSoon(); }
+        }
+        finally { try { job.canvas.width = 0; job.canvas.height = 0; } catch (e) {} }
+        if (!this._recoverSoonPending()) { this.status = this.worker ? 'ready' : 'idle'; updateOcrPill(); }
+      }
+    } finally {
+      this.pumping = false;
+      // 대기 중에 새 작업이 들어왔는데 루프가 비는 순간이면 한 번 더 돌린다
+      if (this.queue.length) setTimeout(() => { try { this._pump(); } catch (e) {} }, 0);
     }
-    this.pumping = false;
+  },
+
+  _recoverSoonPending() {
+    return !!(this.worker === null && this._recovering);
   },
 };
 
@@ -1016,12 +1078,16 @@ function findCatchChips(source) {
   }).filter(r => r.chH > 0.015 * H && r.chH < 0.06 * H);
 }
 
-/* 배지 바로 위에 있는 물고기 이름 칸을 배지 높이에 맞춰 계산 */
+/* 배지 바로 위에 있는 물고기 이름 칸을 배지 높이에 맞춰 계산.
+   배지는 2개(무게·길이)일 수도, 3개 이상(‘가치 있음’ 배지 등)일 수도 있으니
+   같은 높이에 있는 배지 전체를 기준으로 이름 칸을 잡는다. */
 function catchNameBoxFromChips(W, H, chips) {
   if (!chips || !chips.length) return null;
-  chips = chips.slice(0, 2);
-  const k = chips[0], chH = k.chH / H, top = Math.min(...chips.map(c => c.y0));
-  const cx = (Math.min(...chips.map(c => c.x0)) + Math.max(...chips.map(c => c.x1))) / 2 * W;
+  const top = Math.min(...chips.map(c => c.y0));
+  const row = chips.filter(c => Math.abs(c.y0 - top) < 0.02).slice(0, 4);
+  const use = row.length ? row : chips.slice(0, 2);
+  const k = use[0], chH = k.chH / H;
+  const cx = (Math.min(...use.map(c => c.x0)) + Math.max(...use.map(c => c.x1))) / 2 * W;
   const half = Math.max(9 * chH * H, 0.2 * H);
   return {
     x0: Math.max(0, (cx - half) / W), y0: Math.max(0, top - 3.0 * chH),
@@ -1115,6 +1181,7 @@ async function recognizeCatch(source, region) {
   const complete = p => p && p.name && p.weightG != null && p.lengthCm != null;
 
   // 1) 무게·길이 회색 배지를 찾았다면: 배지 숫자칸 + 배지 위 이름칸을 따로 읽는다 (가장 정확)
+  //    배지는 2개일 수도, 3개 이상(‘가치 있음’ 배지 등)일 수도 있으므로 같은 줄의 배지를 모두 읽는다
   let chips = [];
   try { chips = findCatchChips(source); } catch (e) { chips = []; }
   if (chips.length) {
@@ -1124,8 +1191,10 @@ async function recognizeCatch(source, region) {
       const ncv = prepWhiteText(source, nameBox, { lineH: 100, min: 120 });
       if (ncv) { const r = await OCR.recognize(ncv, 1, { psm: '7' }); nameText = r.text || ''; }
     }
+    const topY = Math.min(...chips.map(c => c.y0));
+    const rowChips = chips.filter(c => Math.abs(c.y0 - topY) < 0.02).slice(0, 4);
     const statsParts = [];
-    for (const k of chips.slice(0, 2)) {
+    for (const k of (rowChips.length ? rowChips : chips.slice(0, 2))) {
       const skip = (k.chH * 0.95) / W; // 왼쪽 아이콘을 잘라낸다
       const box = { x0: k.x0 + skip, x1: Math.min(1, k.x1), y0: k.y0, y1: k.y1 };
       const scv = prepWhiteText(source, box, { lineH: 90, min: 110 });
@@ -1155,10 +1224,24 @@ async function recognizeCatch(source, region) {
   const parsed = { ...best.parsed };
   if (parsed.weightG == null) { const w = sorted.find(p => p.parsed.weightG != null); if (w) parsed.weightG = w.parsed.weightG; }
   if (parsed.lengthCm == null) { const l = sorted.find(p => p.parsed.lengthCm != null); if (l) parsed.lengthCm = l.parsed.lengthCm; }
-  if (!parsed.name) { const n = sorted.find(p => p.parsed.name); if (n) { parsed.name = n.parsed.name; parsed.rawName = n.parsed.rawName; parsed.snapped = n.parsed.snapped; parsed.matched = n.parsed.matched; parsed.matchScore = n.parsed.matchScore; } }
+  if (!parsed.name) { const n = sorted.find(p => p.parsed.name); if (n) { parsed.name = n.parsed.name; parsed.rawName = n.parsed.rawName; parsed.snapped = n.parsed.snapped; parsed.matched = n.parsed.matched; parsed.exact = n.parsed.exact; parsed.matchScore = n.parsed.matchScore; } }
   let popup = false;
   try { popup = detectCatchPopup(source); } catch (e) {}
   return { parsed, text: best.text, confidence: best.confidence, pass: best.label || '', passes, chips: chips.length, popup };
+}
+
+/* 어종 사전에 맞는 이름인가 (정확 일치 또는 충분히 높은 유사도) */
+function speciesConfident(p) {
+  if (!p || !p.name) return false;
+  return !!(p.exact || p.matched || (p.matchScore != null && p.matchScore >= 0.9));
+}
+
+/* 자동 저장 조건: 어종+무게가 있거나, 무게를 못 읽어도 어종 사전에 맞는 이름이면 어종만이라도 저장 */
+function catchSaveable(out) {
+  const p = out && out.parsed; if (!p || !p.name) return false;
+  if (p.weightG != null && p.weightG > 0) return true;
+  if (!speciesConfident(p)) return false;
+  return !!(out.popup || out.chips > 0 || p.exact);
 }
 
 /* 나침반 방향: 파란 N 배지와 빨간 S 배지의 무게중심으로 바라보는 각도(0=북, 시계방향) 계산 */
@@ -1197,26 +1280,44 @@ function analyzeCompass(source, region) {
    -------------------------------------------------------------------------- */
 const CAP = {
   active: false, mode: '', stream: null, track: null, demo: null, timer: null,
-  frameInfo: '',
-  catch: { prev: null, lastSig: null, lastAt: 0, busy: false, pendingAt: 0, motionStart: 0, forcedAt: 0, popupOpen: false, popupDone: false, popupAt: 0, lastPopupFp: null, pendingFp: null, lastPopupCheck: 0, popupSeen: false },
-  hud: { prevTop: null, prevBot: null, busy: false, pendingAt: 0, motionStart: 0, lastForced: 0, tentative: {}, promise: null, lastDoneAt: 0, tentRetries: 0 },
+  frameInfo: '', sessionId: 0, sessionStart: 0, sessionStartAt: 0,
+  catch: { prev: null, lastSig: null, lastAt: 0, busy: false, busySince: 0, pendingAt: 0, motionStart: 0, forcedAt: 0, popupOpen: false, popupDone: false, popupAt: 0, lastPopupFp: null, pendingFp: null, lastPopupCheck: 0, popupSeen: false,
+           snap: null, mssnap: null, popupSnap: false },
+  hud: { prevTop: null, prevBot: null, busy: false, busySince: 0, pendingAt: 0, motionStart: 0, lastForced: 0, tentative: {}, promise: null, lastDoneAt: 0, tentRetries: 0, lastTryAt: 0 },
   compass: { tentative: null },
   stats: { checks: 0, ocr: 0, hudOcr: 0, skips: 0, saves: 0, startedAt: 0 },
   lastTick: { catch: 0, hud: 0, compass: 0, ui: 0 },
 };
+
+/* 현재 공유 화면을 그대로 복사해 둔다.
+   조과 창은 화면에 보이는 시간이 짧기 때문에, 감지한 순간의 그림을 떠 두고 OCR은 그 그림으로 한다.
+   (라이브 영상을 바로 읽으면 창이 닫힌 뒤의 화면을 읽어 ‘? ? ?’로 끝난다) */
+function snapshotVideoFrame(src, canvas) {
+  const size = getSourceSize(src); if (!size) return null;
+  if (!canvas) canvas = document.createElement('canvas');
+  if (canvas.width !== size.w || canvas.height !== size.h) { canvas.width = size.w; canvas.height = size.h; }
+  const g = canvas.getContext('2d');
+  try { g.drawImage(src, 0, 0, size.w, size.h); } catch (e) { return null; }
+  return canvas;
+}
 
 function getRegion(k) { return (state.settings.regions && state.settings.regions[k]) || REGION_PRESETS['1920x1080'].regions[k]; }
 
 function resetCaptureSigs() {
   CAP.catch.prev = null; CAP.catch.lastSig = null; CAP.catch.pendingAt = 0; CAP.catch.motionStart = 0;
   CAP.catch.popupOpen = false; CAP.catch.popupDone = false; CAP.catch.popupAt = 0; CAP.catch.lastPopupFp = null; CAP.catch.pendingFp = null;
-  CAP.catch.lastPopupCheck = 0; CAP.catch.popupSeen = false;
+  CAP.catch.lastPopupCheck = 0; CAP.catch.popupSeen = false; CAP.catch.popupSnap = false;
   CAP.hud.prevTop = null; CAP.hud.prevBot = null; CAP.hud.pendingAt = 0; CAP.hud.motionStart = 0; CAP.hud.tentative = {};
-  CAP.hud.lastDoneAt = 0; CAP.hud.tentRetries = 0;
+  CAP.hud.lastDoneAt = 0; CAP.hud.tentRetries = 0; CAP.hud.lastTryAt = 0;
   CAP.compass.tentative = null;
 }
 function resetCaptureAll() {
   resetCaptureSigs();
+  // 이전 세션의 OCR 이 응답을 멈춰 busy 가 남아 있어도 새 공유는 항상 깨끗하게 시작한다
+  CAP.sessionId = (CAP.sessionId || 0) + 1;
+  CAP.catch.busy = false; CAP.catch.busySince = 0;
+  CAP.hud.busy = false; CAP.hud.busySince = 0; CAP.hud.promise = null;
+  CAP.sessionStart = Date.now(); CAP.sessionStartAt = performance.now();
   CAP.stats = { checks: 0, ocr: 0, hudOcr: 0, skips: 0, saves: 0, startedAt: performance.now() };
   CAP.lastTick = { catch: 0, hud: 0, compass: 0, ui: 0 };
 }
@@ -1294,6 +1395,9 @@ function loopTick() {
   const v = els.shareVideo; const now = performance.now();
   if (!v.videoWidth || !v.videoHeight) return;
   CAP.stats.checks++;
+  // 워치독: OCR 응답이 없는 채로 오래 걸리면 busy 를 풀고 멈춘 워커를 정리한다
+  if (CAP.catch.busy && now - CAP.catch.busySince > 45000) { CAP.catch.busy = false; try { OCR._recoverSoon(); } catch (e) {} }
+  if (CAP.hud.busy && now - CAP.hud.busySince > 45000) { CAP.hud.busy = false; CAP.hud.promise = null; try { OCR._recoverSoon(); } catch (e) {} }
   if (now - CAP.lastTick.catch >= 190) { CAP.lastTick.catch = now; checkCatch(now); }
   const hudEvery = state.settings.lowSpec ? 3000 : 1000;
   if (now - CAP.lastTick.hud >= hudEvery) { CAP.lastTick.hud = now; checkHud(now); }
@@ -1309,9 +1413,9 @@ function checkCatch(now) {
   const prev = CAP.catch.prev; CAP.catch.prev = sig;
 
   // 1) 먼저 아래쪽 ‘보관하기 · 풀어주기’ 버튼 그림으로 조과 창이 떴는지 본다 (가장 확실)
-  //    4K 전체 프레임에서도 부담이 없도록 약 0.26초에 한 번만 검사하고, 그 사이는 결과를 재사용한다
+  //    4K 전체 프레임에서도 부담이 없도록 약 0.24초에 한 번만 검사하고, 그 사이는 결과를 재사용한다
   let popup;
-  if (now - (CAP.catch.lastPopupCheck || 0) >= 260) {
+  if (now - (CAP.catch.lastPopupCheck || 0) >= 240) {
     CAP.catch.lastPopupCheck = now;
     popup = detectCatchPopup(v);
     CAP.catch.popupSeen = popup;
@@ -1320,12 +1424,17 @@ function checkCatch(now) {
     CAP.catch.pendingAt = 0; CAP.catch.motionStart = 0;
     if (!CAP.catch.popupOpen) {
       CAP.catch.popupOpen = true; CAP.catch.popupDone = false; CAP.catch.popupAt = now; CAP.catch.lastPopupFp = null; CAP.catch.pendingFp = null;
+      // 창이 뜨는 순간의 화면을 바로 떠 둔다 — 창이 곧 닫혀도 이 그림으로 읽는다
+      CAP.catch.snap = snapshotVideoFrame(v, CAP.catch.snap);
+      CAP.catch.popupSnap = !!CAP.catch.snap;
     }
     if (!CAP.catch.popupDone) {
       if (now - CAP.catch.popupAt < 140) return; // 창이 나타나는 애니메이션을 잠깐 기다림
       CAP.catch.popupDone = true;
+      // 140ms 뒤에도 버튼이 아직 보이면 최신 화면으로 다시 뜬다 (창이 닫혔으면 처음 뜬 그림 그대로 사용)
+      if (detectCatchPopup(v)) { const s = snapshotVideoFrame(v, CAP.catch.snap); if (s) CAP.catch.popupSnap = true; }
       CAP.catch.lastPopupFp = regionSignature(getRegion('catch'), 48);
-      runCatchOcr(sig);
+      runCatchOcr(sig, CAP.catch.snap, 'popup');
     } else {
       // 창을 닫지 않고 다음 물고기 창이 이어서 뜨는 경우(바다 여러 바늘 등) → 이름·숫자 부분이 바뀌면 새 조과로 본다
       // (닫히는 순간의 화면을 새 물고기로 착각하지 않도록 두 번 연속 같은 변화 + 버튼이 아직 보이는지 확인)
@@ -1333,15 +1442,25 @@ function checkCatch(now) {
       if (fp && CAP.catch.lastPopupFp && sigDiff(fp, CAP.catch.lastPopupFp) > 8) {
         if (CAP.catch.pendingFp && sigDiff(fp, CAP.catch.pendingFp) <= 8) {
           CAP.catch.pendingFp = null;
-          if (detectCatchPopup(v)) { CAP.catch.lastPopupFp = fp; runCatchOcr(sig); }
+          if (detectCatchPopup(v)) {
+            CAP.catch.lastPopupFp = fp;
+            runCatchOcr(sig, snapshotVideoFrame(v, CAP.catch.snap), 'popup-next');
+          }
         } else CAP.catch.pendingFp = fp;
       } else CAP.catch.pendingFp = null;
     }
     return;
   }
+  // 팝업은 140ms 안에 사라졌지만 그 순간 떠 둔 스냅샷에 조과 창이 찍혀 있으면 그걸로 한 번 읽는다
+  if (CAP.catch.popupOpen && !CAP.catch.popupDone && CAP.catch.popupSnap) {
+    CAP.catch.popupDone = true;
+    let snapOk = false;
+    try { snapOk = !!CAP.catch.snap && detectCatchPopup(CAP.catch.snap); } catch (e) {}
+    if (snapOk) { runCatchOcr(sig, CAP.catch.snap, 'popup-snap'); return; }
+  }
   if (CAP.catch.popupOpen) {
     // 조과 창이 닫히는 순간의 변화는 조과가 아니므로 OCR 하지 않고 기준만 새로 잡는다
-    CAP.catch.popupOpen = false; CAP.catch.popupDone = false; CAP.catch.lastPopupFp = null; CAP.catch.pendingFp = null;
+    CAP.catch.popupOpen = false; CAP.catch.popupDone = false; CAP.catch.lastPopupFp = null; CAP.catch.pendingFp = null; CAP.catch.popupSnap = false;
     CAP.catch.pendingAt = 0; CAP.catch.motionStart = 0; CAP.catch.lastSig = sig;
     return;
   }
@@ -1353,9 +1472,13 @@ function checkCatch(now) {
   if (d >= thr) {
     CAP.catch.pendingAt = now;
     if (!CAP.catch.motionStart) CAP.catch.motionStart = now;
+    // 움직이는 동안의 화면도 한 장씩 떠 둔다 (금방 지나간 조과 창을 놓치지 않도록)
+    CAP.catch.mssnap = snapshotVideoFrame(v, CAP.catch.mssnap) || CAP.catch.mssnap;
     if (now - CAP.catch.motionStart > 3500 && now - CAP.catch.forcedAt > 2500) {
       CAP.catch.forcedAt = now; CAP.catch.motionStart = 0; CAP.catch.pendingAt = 0;
-      runCatchOcr(sig);
+      let node = CAP.catch.mssnap; CAP.catch.mssnap = null;
+      try { if (!node || !detectCatchPopup(node)) node = snapshotVideoFrame(v, CAP.catch.snap) || node; } catch (e) {}
+      runCatchOcr(sig, node, 'motion-force');
     }
     return;
   }
@@ -1363,31 +1486,41 @@ function checkCatch(now) {
   if (now - CAP.catch.pendingAt < 350) return;
   CAP.catch.pendingAt = 0; CAP.catch.motionStart = 0;
   if (CAP.catch.lastSig && sigDiff(sig, CAP.catch.lastSig) < Math.max(2, thr * 0.5)) { CAP.stats.skips++; return; }
-  runCatchOcr(sig);
+  // 변화가 있던 동안의 화면에 조과 창이 찍혀 있으면 그 그림으로, 아니면 멈춘 현재 화면으로 읽는다
+  const mss = CAP.catch.mssnap; CAP.catch.mssnap = null;
+  let node = snapshotVideoFrame(v, CAP.catch.snap);
+  try { if (mss && detectCatchPopup(mss)) node = mss; } catch (e) {}
+  runCatchOcr(sig, node, 'motion');
 }
 
-async function runCatchOcr(sig) {
+async function runCatchOcr(sig, srcCanvas, trigger) {
   if (CAP.catch.busy) return;
-  CAP.catch.busy = true; CAP.catch.lastSig = sig; CAP.catch.lastAt = performance.now(); CAP.stats.ocr++;
+  const sid = CAP.sessionId;
+  CAP.catch.busy = true; CAP.catch.busySince = performance.now(); CAP.catch.lastSig = sig; CAP.catch.lastAt = performance.now(); CAP.stats.ocr++;
+  const source = srcCanvas || els.shareVideo;
   try {
     await OCR.ensure();
-    const out = await recognizeCatch(els.shareVideo, getRegion('catch'));
+    if (sid !== CAP.sessionId) return;
+    const out = await recognizeCatch(source, getRegion('catch'));
+    if (sid !== CAP.sessionId) return;
     const res = { text: out.text, confidence: out.confidence };
     const parsed = out.parsed;
-    state.lastOcr = { kind: 'catch', text: res.text, parsed, confidence: res.confidence, at: Date.now(), pass: out.pass };
+    state.lastOcr = { kind: 'catch', text: res.text, parsed, confidence: res.confidence, at: Date.now(), pass: out.pass, trigger: trigger || '' };
     renderLastOcr();
-    if (parsed.name && parsed.weightG != null) {
+    if (catchSaveable(out)) {
       // 조과를 저장하기 직전의 좌표·시간·날씨를 정확히 쓰기 위해 HUD를 한 번 더 읽어 최신값으로 맞춘다.
       // (실제 RF4 조과 창에서는 HUD가 가려지므로 그때는 직전에 읽어 둔 값이 그대로 남는다)
       if (!state.hud.readAt || Date.now() - state.hud.readAt > 250) {
         try { await ensureFreshHudForCatch(); } catch (e) {}
       }
+      if (sid !== CAP.sessionId) return;
       const rec = addAutoRecord(parsed);
       if (rec) {
         CAP.stats.saves++;
         const snapNote = parsed.snapped ? ` (어종 보정: “${parsed.rawName}” → “${parsed.name}”)` : '';
-        logCapture(`기록 저장: ${rec.fish} ${fmtW(rec.weightG)}${rec.lengthCm != null ? ' · ' + rec.lengthCm + ' cm' : ''} · ${coordText(rec.x, rec.y)}${snapNote}`, 'ok');
-        toast(`자동 기록: ${rec.fish} ${fmtW(rec.weightG)}${parsed.snapped ? ' · 어종 자동 보정' : ''}`, 'ok');
+        const wTxt = rec.weightG != null ? fmtW(rec.weightG) : '무게 미인식(어종만 기록)';
+        logCapture(`기록 저장: ${rec.fish} ${wTxt}${rec.lengthCm != null ? ' · ' + rec.lengthCm + ' cm' : ''} · ${coordText(rec.x, rec.y)}${snapNote}`, 'ok');
+        toast(`자동 기록: ${rec.fish}${rec.weightG != null ? ' ' + fmtW(rec.weightG) : ''}${parsed.snapped ? ' · 어종 자동 보정' : ''}`, 'ok');
       } else {
         logCapture('방금 저장한 조과와 같아 건너뛰었습니다.');
       }
@@ -1399,7 +1532,7 @@ async function runCatchOcr(sig) {
       logCapture(`조과 창에서 ${miss.join('·') || '조과'}을(를) 읽지 못했어요: ${preview} — ‘화면 영역 맞추기’의 조과 상자와 OCR 테스트를 확인해 주세요.`);
     }
   } catch (err) { handleOcrError(err); }
-  finally { CAP.catch.busy = false; }
+  finally { if (sid === CAP.sessionId) CAP.catch.busy = false; }
 }
 
 function checkHud(now) {
@@ -1409,6 +1542,13 @@ function checkHud(now) {
   if (!topSig || !botSig) return;
   const pt = CAP.hud.prevTop, pb = CAP.hud.prevBot;
   CAP.hud.prevTop = topSig; CAP.hud.prevBot = botSig;
+  // HUD 를 아직 읽지 못했거나 읽은 지 오래됐으면(시작 직후 타이머를 놓쳤거나 조과 창에 가려졌던 경우)
+  // 그림이 그대로여도 주기적으로 다시 읽어 본다
+  if ((!state.hud.readAt || Date.now() - state.hud.readAt > 8000) && now - (CAP.hud.lastTryAt || 0) > 2600) {
+    CAP.hud.lastTryAt = now;
+    runHudOcr();
+    return;
+  }
   if (!pt || !pb) return;
   const thr = clamp(state.settings.sensitivity * 0.7, 3, 12);
   const topChanged = sigDiff(topSig, pt) >= thr;
@@ -1438,19 +1578,23 @@ function checkHud(now) {
 
 function runHudOcr() {
   if (CAP.hud.busy) return CAP.hud.promise || Promise.resolve();
-  CAP.hud.busy = true; CAP.stats.hudOcr++;
+  CAP.hud.busy = true; CAP.hud.busySince = performance.now(); CAP.stats.hudOcr++;
   CAP.hud.promise = (async () => {
+    const sid = CAP.sessionId;
     try {
       await OCR.ensure();
+      if (sid !== CAP.sessionId) return;
       const v = els.shareVideo;
       const topRes = await ocrHudCanvas(prepareOcrCanvas(v, getRegion('hudTop'), 'hud'));
+      if (sid !== CAP.sessionId) return;
       const botRes = await ocrHudCanvas(prepareOcrCanvas(v, getRegion('hudBottom'), 'hud'));
+      if (sid !== CAP.sessionId) return;
       const parsed = parseHud(topRes.text, botRes.text);
       state.lastHudOcr = { top: topRes.text, bottom: botRes.text, parsed, at: Date.now() };
       applyHudParsed(parsed, false);
     } catch (err) { handleOcrError(err); }
     finally {
-      CAP.hud.busy = false; CAP.hud.promise = null;
+      if (sid === CAP.sessionId) { CAP.hud.busy = false; CAP.hud.promise = null; }
       CAP.hud.lastDoneAt = performance.now();
       if (!Object.keys(CAP.hud.tentative).length) CAP.hud.tentRetries = 0;
     }
@@ -1519,12 +1663,16 @@ function checkCompass(now) {
 function addAutoRecord(parsed) {
   const now = Date.now();
   const norm = s => String(s || '').toLowerCase().replace(/[^0-9a-z가-힣а-я]+/g, '');
-  const recent = state.records.find(r => r.source === 'auto' && norm(r.fish) === norm(parsed.name) && r.weightG === parsed.weightG && now - Date.parse(r.createdAt) < 10000);
+  // 무게까지 읽힌 경우는 10초, 어종만 기록된 경우는 6초 안의 같은 조과를 중복으로 본다
+  const win = parsed.weightG != null ? 10000 : 6000;
+  const recent = state.records.find(r => r.source === 'auto' && norm(r.fish) === norm(parsed.name) && r.weightG === parsed.weightG && now - Date.parse(r.createdAt) < win);
   if (recent) return null;
   const h = state.hud;
   const placeWb = waterbodyByName(state.settings.map);
+  // 플레이 시간 = 이번 화면 공유를 시작한 뒤 흐른 시간(초)
+  const playTimeSec = CAP.sessionStart ? Math.max(0, Math.round((now - CAP.sessionStart) / 1000)) : null;
   const rec = {
-    fish: parsed.name, weightG: parsed.weightG, lengthCm: parsed.lengthCm,
+    fish: parsed.name, weightG: parsed.weightG, lengthCm: parsed.lengthCm, playTimeSec,
     x: h.x, y: h.y, direction: h.direction, gameTime: h.clock, temp: h.temp, wind: h.wind, weather: h.weather,
     map: placeWb ? placeWb.ko : (state.settings.map || ''), mapId: placeWb ? placeWb.id : '',
     tackle: state.settings.tackle || '', memo: state.settings.memo || '',
@@ -1608,6 +1756,14 @@ function renderHud() {
   els.mapHud.textContent = (h.x != null && h.y != null)
     ? `현재 위치 ${fmtCoordNum(h.x)}:${fmtCoordNum(h.y)}${h.direction != null ? ` · ${Math.round(h.direction)}° ${compassLabel(h.direction)}` : ' · 방향 —'}`
     : '현재 위치 — (HUD 또는 직접 입력)';
+  if (els.hudLine) {
+    const parts = [];
+    if (h.x != null && h.y != null) parts.push(`좌표 ${fmtCoordNum(h.x)}:${fmtCoordNum(h.y)}`);
+    if (h.clock) parts.push(`시간 ${h.clock}`);
+    if (h.temp != null) parts.push(`기온 ${h.temp}°C`);
+    if (h.weather) parts.push(h.weather);
+    els.hudLine.textContent = parts.length ? parts.join(' · ') : 'HUD 대기 중 — 게임 화면을 공유하면 자동으로 읽습니다';
+  }
   const sync = (el, val) => { if (el && document.activeElement !== el) el.value = val == null ? '' : val; };
   sync(els.hudX, h.x); sync(els.hudY, h.y); sync(els.hudDir, h.direction != null ? Math.round(h.direction) : null);
   sync(els.hudClock, h.clock); sync(els.hudTemp, h.temp); sync(els.hudWind, h.wind);
@@ -2049,6 +2205,7 @@ function addRecord(rec, quiet) {
   const full = {
     id: uid(), createdAt: now.toISOString(), realTime: fmtLocal(now),
     fish: rec.fish, weightG: numOrNull(rec.weightG), lengthCm: numOrNull(rec.lengthCm),
+    playTimeSec: rec.playTimeSec != null && Number.isFinite(+rec.playTimeSec) ? Math.max(0, Math.round(+rec.playTimeSec)) : null,
     x: numOrNull(rec.x), y: numOrNull(rec.y),
     direction: rec.direction != null ? normDir(rec.direction) : null,
     gameTime: rec.gameTime || null, temp: numOrNull(rec.temp), wind: numOrNull(rec.wind),
@@ -2160,22 +2317,43 @@ function weatherCellHtml(r) {
   if (r.wind != null) parts.push(`${esc(String(r.wind))} m/s`);
   return parts.length ? parts.join(' <span class="dim">·</span> ') : '—';
 }
+/* 메모장 한 줄: 잡은 시간 · 물고기 이름 · 무게 · 플레이 시간 (자세한 값은 툴팁·수정 폼·지도 툴팁에) */
 function rowHtml(r) {
   const sel = r.id === state.selectedId ? ' selected' : '';
-  const memo = r.memo ? `<span class="memo-text" title="${esc(r.memo)}">${esc(r.memo)}</span>` : '';
-  const place = r.map ? `<span class="place">${esc(r.map)}${r.tackle ? ' · ' + esc(r.tackle) : ''}</span>` : (r.tackle ? `<span class="place">${esc(r.tackle)}</span>` : '');
-  return `<tr data-id="${esc(r.id)}" class="${sel}">
-    <td class="cell-time" title="${esc(r.realTime)}">${esc(shortTime(r))}<span class="src ${esc(r.source)}">${esc(srcLabel(r.source))}</span></td>
-    <td class="cell-fish"><i class="sp-dot" style="background:${speciesColor(r.fish)}"></i>${esc(r.fish)}</td>
-    <td class="num cell-weight">${esc(fmtW(r.weightG))}</td>
-    <td class="num mono nowrap">${r.lengthCm != null ? esc(String(r.lengthCm)) + ' cm' : '—'}</td>
-    <td class="mono nowrap">${esc(coordText(r.x, r.y))}</td>
-    <td class="nowrap">${esc(dirText(r.direction))}</td>
-    <td class="mono">${esc(r.gameTime || '—')}</td>
-    <td class="cell-weather">${weatherCellHtml(r)}</td>
-    <td class="cell-memo">${memo}${place}</td>
-    <td class="row-actions"><button type="button" class="icon-btn" data-act="edit" title="수정" aria-label="수정">✎</button><button type="button" class="icon-btn danger" data-act="del" title="삭제" aria-label="삭제">✕</button></td>
+  const tip = [r.realTime, r.fish, r.weightG != null ? fmtW(r.weightG) : '무게 미기록',
+    r.lengthCm != null ? r.lengthCm + ' cm' : null,
+    r.x != null && r.y != null ? '좌표 ' + coordText(r.x, r.y) : null,
+    r.direction != null ? dirText(r.direction) : null,
+    r.gameTime ? '게임 ' + r.gameTime : null,
+    r.weather || null, r.temp != null ? r.temp + '°C' : null, r.wind != null ? r.wind + ' m/s' : null,
+    r.map || null, r.tackle || null, r.memo || null, srcLabel(r.source)].filter(Boolean).join(' · ');
+  return `<tr data-id="${esc(r.id)}" class="${sel}" title="${esc(tip)}">
+    <td class="np-time" title="${esc(r.realTime || '')}">${esc(clockOf(r))}</td>
+    <td class="np-fish"><i class="sp-dot" style="background:${speciesColor(r.fish)}"></i>${esc(r.fish)}</td>
+    <td class="np-weight num">${esc(fmtW(r.weightG))}</td>
+    <td class="np-play mono">${r.playTimeSec != null ? esc(fmtPlayTime(r.playTimeSec)) : '—'}</td>
+    <td class="row-actions"><button type="button" class="icon-btn" data-act="copy" title="이 줄 복사" aria-label="복사">📋</button><button type="button" class="icon-btn" data-act="edit" title="수정" aria-label="수정">✎</button><button type="button" class="icon-btn danger" data-act="del" title="삭제" aria-label="삭제">✕</button></td>
   </tr>`;
+}
+async function copyText(text) {
+  try { if (navigator.clipboard && navigator.clipboard.writeText) { await navigator.clipboard.writeText(text); return true; } } catch (e) {}
+  try {
+    const ta = document.createElement('textarea'); ta.value = text; ta.style.position = 'fixed'; ta.style.top = '-1000px'; ta.style.opacity = '0';
+    document.body.appendChild(ta); ta.select();
+    const ok = document.execCommand('copy'); ta.remove(); return ok;
+  } catch (e) { return false; }
+}
+async function copyRecordLine(id) {
+  const r = state.records.find(x => x.id === id); if (!r) return;
+  const ok = await copyText(recordLine(r));
+  toast(ok ? '복사했습니다: ' + recordLine(r) : '복사에 실패했습니다.', ok ? 'ok' : 'err');
+}
+async function copyAllRecords() {
+  const list = getFilteredRecords();
+  if (!list.length) { toast('복사할 기록이 없습니다.', 'warn'); return; }
+  const text = list.map(recordLine).join('\n');
+  const ok = await copyText(text);
+  toast(ok ? `${list.length}건을 복사했습니다. 카톡·메모장에 붙여넣으세요.` : '복사에 실패했습니다. 브라우저 권한을 확인해 주세요.', ok ? 'ok' : 'err');
 }
 function renderTable() {
   const list = getFilteredRecords();
@@ -2186,7 +2364,7 @@ function renderTable() {
   els.recordsEmpty.hidden = list.length > 0;
   if (list.length === 0) {
     if (total === 0) {
-      els.recordsEmpty.innerHTML = `<b>아직 기록이 없습니다</b>물고기를 잡으면 자동으로 쌓이고, 오른쪽 ‘기록 추가’ 폼에서 직접 넣을 수도 있어요.<br><button type="button" class="btn small" id="btnDemoLoad">예시 데이터로 둘러보기</button>`;
+      els.recordsEmpty.innerHTML = `<b>아직 기록이 없습니다</b>물고기를 잡으면 이 메모장에 자동으로 한 줄씩 적힙니다.<br><button type="button" class="btn small" id="btnDemoLoad">예시 데이터로 둘러보기</button>`;
     } else {
       els.recordsEmpty.innerHTML = `<b>조건에 맞는 기록이 없습니다</b>검색어나 필터를 바꿔 보세요.<br><button type="button" class="btn small" id="btnClearFilters">필터 초기화</button>`;
     }
@@ -2297,9 +2475,9 @@ function csvEscape(v) {
 function exportCsv() {
   const list = getFilteredRecords();
   if (!list.length) { toast('내보낼 기록이 없습니다.', 'warn'); return; }
-  const header = ['id', '실시간', '게임시간', '어종', '무게(g)', '무게(kg)', '길이(cm)', 'X', 'Y', '방향(°)', '방향', '기온(°C)', '바람(m/s)', '날씨', '장소', '낚시종류', '메모', '출처'];
+  const header = ['id', '실시간', '플레이시간(초)', '플레이시간', '게임시간', '어종', '무게(g)', '무게(kg)', '길이(cm)', 'X', 'Y', '방향(°)', '방향', '기온(°C)', '바람(m/s)', '날씨', '장소', '낚시종류', '메모', '출처'];
   const rows = list.map(r => [
-    r.id, r.realTime, r.gameTime || '', r.fish,
+    r.id, r.realTime, r.playTimeSec != null ? r.playTimeSec : '', r.playTimeSec != null ? fmtPlayTime(r.playTimeSec) : '', r.gameTime || '', r.fish,
     r.weightG != null ? Math.round(r.weightG) : '',
     r.weightG != null ? +(r.weightG / 1000).toFixed(4) : '',
     r.lengthCm != null ? r.lengthCm : '', r.x != null ? r.x : '', r.y != null ? r.y : '',
@@ -2367,6 +2545,10 @@ function loadDemoRecords() {
 /* --------------------------------------------------------------------------
    14) 기록 폼 · 마지막 인식
    -------------------------------------------------------------------------- */
+function openFormCard() {
+  const card = els.formCard || document.querySelector('.form-card');
+  if (card && card.tagName === 'DETAILS') card.open = true;
+}
 function setFormDefaults() {
   els.rfMap.value = state.settings.map || '';
   els.rfTackle.value = state.settings.tackle || '';
@@ -2404,6 +2586,7 @@ function startEdit(id) {
   els.rfMap.value = r.map || ''; els.rfTackle.value = r.tackle || ''; els.rfMemo.value = r.memo || '';
   updateFishHint(); updateMapHint();
   selectRecord(id, true);
+  openFormCard();
   try { document.querySelector('.form-card').scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (e) {}
   try { els.rfFish.focus({ preventScroll: true }); } catch (e) {}
 }
@@ -2531,6 +2714,7 @@ function fillFormFromLastOcr() {
   els.rfWeather.value = WEATHERS.includes(src.weather) ? src.weather : '';
   setFormDefaults();
   updateFishHint();
+  openFormCard();
   try { document.querySelector('.form-card').scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (e) {}
   toast('인식 결과를 폼에 채웠습니다. 확인하고 저장하세요.', 'ok');
 }
@@ -2990,14 +3174,34 @@ function bindEvents() {
   els.fWeather.addEventListener('change', () => { state.filters.weather = els.fWeather.value; syncFilterView(); });
   els.fSort.addEventListener('change', () => { state.filters.sort = els.fSort.value; syncFilterView(); });
 
-  // 표
+  // 표 (메모장)
   els.recordsBody.addEventListener('click', e => {
     const tr = e.target.closest('tr[data-id]'); if (!tr) return;
     const id = tr.dataset.id;
     const act = e.target.closest('button[data-act]');
-    if (act) { if (act.dataset.act === 'edit') startEdit(id); else if (act.dataset.act === 'del') deleteRecord(id); return; }
+    if (act) {
+      if (act.dataset.act === 'edit') startEdit(id);
+      else if (act.dataset.act === 'del') deleteRecord(id);
+      else if (act.dataset.act === 'copy') copyRecordLine(id);
+      return;
+    }
     selectRecord(id, false);
   });
+  // 상단 메모장 바: 전체 복사 · 지도 보기 토글
+  if (els.btnCopyAll) els.btnCopyAll.addEventListener('click', copyAllRecords);
+  if (els.btnToggleMap && els.mapCard) {
+    els.btnToggleMap.addEventListener('click', () => {
+      const show = els.mapCard.hidden;
+      els.mapCard.hidden = !show;
+      els.btnToggleMap.setAttribute('aria-expanded', show ? 'true' : 'false');
+      els.btnToggleMap.textContent = show ? '🗺 지도 숨기기' : '🗺 지도 보기';
+      if (show) {
+        map.fitted = false;
+        try { resizeMapCanvas(); fitMap(); drawMap(); } catch (e) {}
+        try { els.mapCard.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (e) {}
+      }
+    });
+  }
   els.recordsEmpty.addEventListener('click', e => {
     if (e.target.closest('#btnDemoLoad')) loadDemoRecords();
     else if (e.target.closest('#btnClearFilters')) resetFilters();

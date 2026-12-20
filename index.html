@@ -11,98 +11,81 @@
 </head>
 <body>
 
-<header class="topbar">
-  <div class="brand">
-    <span class="bobber" aria-hidden="true"></span>
-    <div class="brand-text">
-      <h1>RF4 조과 기록기</h1>
-      <p>러시안 피싱 4 · 화면 속 조과를 읽어 수첩처럼 쌓아 주는 브라우저 도구</p>
+<!-- ================= 상단: 콤팩트 메모장 바 ================= -->
+<header class="topbar np-topbar">
+  <div class="np-top">
+    <div class="brand">
+      <span class="bobber" aria-hidden="true"></span>
+      <div class="brand-text">
+        <h1>RF4 조과 기록기</h1>
+      </div>
+    </div>
+    <div class="np-controls">
+      <span id="captureDot" class="rec-dot" title="자동 기록 꺼짐"></span>
+      <button id="btnShare" type="button" class="btn pri np-share">📺 게임 화면 공유 시작</button>
+      <select id="mapWaterbody" class="np-water" aria-label="수역(맵) 선택">
+        <option value="level_001_lake" selected>모기 호수</option>
+        <option value="level_002_kirzah_river">굽이치는 시내</option>
+        <option value="level_004_torfyanoe_ozero">올드 버그 호수</option>
+        <option value="level_010_belaya">벨라야 강</option>
+        <option value="level_003_viiveri_lake">쿠오리 호수</option>
+        <option value="level_007_grass_lake">곰 호수</option>
+        <option value="level_005_volhov">볼호프 강</option>
+        <option value="level_013_sev_don">세베르스키 도네츠 강</option>
+        <option value="level_008_sura_river">수라 강</option>
+        <option value="level_006_ladoga">라도가 호수</option>
+        <option value="level_014_carp_lake">엠버 호수</option>
+        <option value="level_011_ladoga_02">라도가 군도</option>
+        <option value="level_009_ahtuba">아흐투바 강</option>
+        <option value="level_018_moskitnoe">카퍼 호수</option>
+        <option value="level_015_tunguska">로어 퉁구스카 강</option>
+        <option value="level_016_yama">야마 강</option>
+        <option value="level_012_north_sea">노르웨이 해</option>
+        <option value="level_019_american_pond">엘크 호수</option>
+      </select>
+      <span id="hudLine" class="np-hudline" aria-live="polite">HUD 대기 중</span>
+    </div>
+    <div class="np-actions">
+      <button id="btnToggleMap" type="button" class="btn ghost small" aria-expanded="false" aria-controls="mapCard">🗺 지도 보기</button>
+      <button id="btnCopyAll" type="button" class="btn ghost small" title="보이는 조과를 한 줄씩 복사해 카톡·메모장에 붙여넣기">📋 복사</button>
+      <button id="btnExportCsv" type="button" class="btn ghost small" title="CSV 파일로 내보내기">CSV</button>
+      <button id="btnOpenCalib" type="button" class="btn ghost small">⚙ 영역 맞추기</button>
+      <button id="btnOpenHelp" type="button" class="btn ghost small">사용법</button>
     </div>
   </div>
-  <div class="top-status" aria-live="polite">
+  <div class="np-status">
     <span id="pillShare" class="pill">화면 공유 꺼짐</span>
     <span id="pillOcr" class="pill">OCR 대기</span>
     <span id="pillCount" class="pill">기록 0건</span>
   </div>
-  <div class="top-actions">
-    <button id="btnOpenCalib" type="button" class="btn ghost">⚙ 화면 영역 맞추기</button>
-    <button id="btnOpenHelp" type="button" class="btn ghost">사용법</button>
-  </div>
 </header>
 
-<main class="layout">
-  <!-- ================= 왼쪽: 지도 · 기록 · 통계 ================= -->
-  <div class="col-left">
+<main class="layout np-layout">
 
-    <section class="card map-card" aria-labelledby="mapTitle">
-      <div class="card-head">
-        <div>
-          <h2 id="mapTitle">수역 지도</h2>
-          <p class="sub">RF4 수역(맵) 배경 위에 조과 위치를 표시합니다 · 노란 점 = 현재 위치 · 점 크기 = 무게 · 휠로 확대, 드래그로 이동, 점을 누르면 기록 선택</p>
-        </div>
-        <div class="map-tools">
-          <select id="mapFilter" aria-label="지도에 표시할 장소">
-            <option value="">이 수역의 모든 장소</option>
-          </select>
-          <button id="mapZoomIn" type="button" class="icon-btn" title="확대" aria-label="지도 확대">＋</button>
-          <button id="mapZoomOut" type="button" class="icon-btn" title="축소" aria-label="지도 축소">－</button>
-          <button id="mapFit" type="button" class="icon-btn" title="전체 보기" aria-label="지도 전체 보기">⤢</button>
-        </div>
-      </div>
-      <div class="map-bar">
-        <label class="map-pick" for="mapWaterbody">
-          <span>수역(맵) 선택</span>
-          <select id="mapWaterbody" aria-label="수역(맵) 선택">
-            <option value="level_001_lake" selected>모기 호수</option>
-            <option value="level_002_kirzah_river">굽이치는 시내</option>
-            <option value="level_004_torfyanoe_ozero">올드 버그 호수</option>
-            <option value="level_010_belaya">벨라야 강</option>
-            <option value="level_003_viiveri_lake">쿠오리 호수</option>
-            <option value="level_007_grass_lake">곰 호수</option>
-            <option value="level_005_volhov">볼호프 강</option>
-            <option value="level_013_sev_don">세베르스키 도네츠 강</option>
-            <option value="level_008_sura_river">수라 강</option>
-            <option value="level_006_ladoga">라도가 호수</option>
-            <option value="level_014_carp_lake">엠버 호수</option>
-            <option value="level_011_ladoga_02">라도가 군도</option>
-            <option value="level_009_ahtuba">아흐투바 강</option>
-            <option value="level_018_moskitnoe">카퍼 호수</option>
-            <option value="level_015_tunguska">로어 퉁구스카 강</option>
-            <option value="level_016_yama">야마 강</option>
-            <option value="level_012_north_sea">노르웨이 해</option>
-            <option value="level_019_american_pond">엘크 호수</option>
-          </select>
-        </label>
-        <span id="mapBounds" class="map-bounds"></span>
-        <div class="map-bar-actions">
-          <button id="mapCustomBtn" type="button" class="btn small ghost" title="내 PC의 지도 이미지를 현재 수역의 좌표 범위에 맞춰 배경으로 표시합니다">🖼 내 지도 이미지</button>
-          <input type="file" id="mapCustomFile" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml,image/*" hidden>
-          <button id="mapCustomClear" type="button" class="btn small ghost" hidden>기본 지도로</button>
-        </div>
-      </div>
-      <div class="map-wrap" id="mapWrap">
-        <canvas id="mapCanvas" aria-label="조과 좌표 지도"></canvas>
-        <div id="mapBadge" class="map-badge" aria-live="polite"></div>
-        <div id="mapTip" class="map-tip" hidden></div>
-        <div id="mapLegend" class="map-legend"></div>
-        <div id="mapHud" class="map-hud">현재 위치 —</div>
-        <div id="mapEmpty" class="map-empty">이 수역에 아직 조과가 없어요 · 기록을 추가하면 좌표에 점이 찍힙니다</div>
-      </div>
-    </section>
+  <!-- ================= 메모장: 조과 기록 ================= -->
+  <section class="card records-card notepad-card" id="recordsCard" aria-labelledby="recordsTitle">
+    <div class="np-card-head">
+      <h2 id="recordsTitle">조과 메모장</h2>
+      <span id="tableCount" class="muted"></span>
+    </div>
+    <div class="table-wrap np-table-wrap">
+      <table id="recordsTable" class="notepad">
+        <thead>
+          <tr>
+            <th class="np-time">잡은 시간</th>
+            <th class="np-fish">물고기 이름</th>
+            <th class="num np-weight">무게</th>
+            <th class="np-play">플레이 시간</th>
+            <th><span class="sr-only">관리</span></th>
+          </tr>
+        </thead>
+        <tbody id="recordsBody"></tbody>
+      </table>
+      <div id="recordsEmpty" class="empty-state" hidden></div>
+    </div>
 
-    <section class="card records-card" aria-labelledby="recordsTitle">
-      <div class="card-head wrap-head">
-        <div>
-          <h2 id="recordsTitle">조과 기록</h2>
-          <p class="sub">행을 누르면 지도에서 위치를 보여 줍니다 · 행의 ✎ 로 수정, ✕ 로 삭제</p>
-        </div>
-        <div class="record-actions">
-          <button id="btnExportCsv" type="button" class="btn">CSV 내보내기</button>
-          <button id="btnExportJson" type="button" class="btn">JSON 내보내기</button>
-          <button id="btnImportJson" type="button" class="btn ghost">JSON 가져오기</button>
-          <input type="file" id="importFile" accept=".json,application/json" hidden>
-        </div>
-      </div>
+    <details class="np-filters" id="npFilters">
+      <summary>🔎 검색 · 필터 · 정렬</summary>
       <div class="filters">
         <input id="fSearch" type="search" placeholder="어종 · 메모 · 장소 검색" aria-label="검색">
         <select id="fSpecies" aria-label="어종 필터"><option value="">모든 어종</option></select>
@@ -117,39 +100,113 @@
           <option value="fish">어종 이름순</option>
         </select>
       </div>
-      <div class="table-wrap">
-        <table id="recordsTable">
-          <thead>
-            <tr>
-              <th>시각</th>
-              <th>어종</th>
-              <th class="num">무게</th>
-              <th class="num">길이</th>
-              <th>좌표</th>
-              <th>방향</th>
-              <th>게임 시간</th>
-              <th>날씨 · 기온 · 바람</th>
-              <th>메모</th>
-              <th><span class="sr-only">관리</span></th>
-            </tr>
-          </thead>
-          <tbody id="recordsBody"></tbody>
-        </table>
-        <div id="recordsEmpty" class="empty-state" hidden></div>
-      </div>
-      <div class="table-foot">
-        <span id="tableCount" class="muted"></span>
-        <button id="btnClearAll" type="button" class="link danger">전체 삭제</button>
-      </div>
-    </section>
+    </details>
 
-    <section class="card stats-card" aria-labelledby="statsTitle">
-      <div class="card-head">
-        <div>
-          <h2 id="statsTitle">요약 통계</h2>
-          <p class="sub">위 필터가 통계에도 적용됩니다 · 어종/스팟 줄을 누르면 필터로 좁혀 줍니다</p>
+    <div class="table-foot">
+      <span class="muted np-tip">행을 누르면 지도에서 위치 표시 · 📋 한 줄 복사 · ✎ 수정 · ✕ 삭제</span>
+      <span class="np-foot-actions">
+        <button id="btnExportJson" type="button" class="link">JSON 내보내기</button>
+        <button id="btnImportJson" type="button" class="link">JSON 가져오기</button>
+        <input type="file" id="importFile" accept=".json,application/json" hidden>
+        <button id="btnClearAll" type="button" class="link danger">전체 삭제</button>
+      </span>
+    </div>
+  </section>
+
+  <!-- ================= 직접 기록 추가 (접힘) ================= -->
+  <details class="card details-card form-card" id="formCard">
+    <summary><span class="details-title" id="formTitle">✍ 직접 기록 추가</span><span class="details-hint">자동으로 못 잡은 기록을 손으로 적거나, 고칠 때</span></summary>
+    <div class="details-body">
+      <div class="np-form-cancel"><button id="btnCancelEdit" type="button" class="btn small ghost" hidden>수정 취소</button></div>
+      <form id="recordForm" class="record-form" autocomplete="off">
+        <div class="row">
+          <label>어종 *
+            <input id="rfFish" required list="fishList" placeholder="예: 비늘 잉어" autocomplete="off">
+            <div id="fishHint" class="fish-hint" aria-live="polite"></div>
+          </label>
+          <label>장소(수역 · 스팟)<input id="rfMap" list="mapList" placeholder="예: 모기 호수"></label>
         </div>
+        <div id="mapHint" class="fish-hint" aria-live="polite"></div>
+        <datalist id="fishList"></datalist>
+        <datalist id="mapList"></datalist>
+        <div class="row">
+          <label>무게 *
+            <div class="unit-input">
+              <input id="rfWeight" type="number" step="any" min="0" required placeholder="0">
+              <select id="rfWeightUnit"><option value="g">g</option><option value="kg">kg</option></select>
+            </div>
+          </label>
+          <label>길이 (cm)<input id="rfLength" type="number" step="0.1" min="0"></label>
+        </div>
+        <div class="row three">
+          <label>X 좌표<input id="rfX" type="number" step="any"></label>
+          <label>Y 좌표<input id="rfY" type="number" step="any"></label>
+          <label>방향 (°)<input id="rfDir" type="number" step="1" min="0" max="359"></label>
+        </div>
+        <div class="row three">
+          <label>게임 시간<input id="rfTime" type="text" placeholder="14:30" maxlength="5"></label>
+          <label>기온 (°C)<input id="rfTemp" type="number" step="0.1"></label>
+          <label>바람 (m/s)<input id="rfWind" type="number" step="0.1" min="0"></label>
+        </div>
+        <div class="row">
+          <label>날씨<select id="rfWeather"></select></label>
+          <label>낚시 종류
+            <select id="rfTackle">
+              <option value="">선택 안 함</option>
+              <option value="스피닝">스피닝</option>
+              <option value="바텀">바텀</option>
+              <option value="텔레스코픽">텔레스코픽</option>
+            </select>
+          </label>
+        </div>
+        <label>메모<input id="rfMemo" maxlength="200" placeholder="채비 · 미끼 · 포인트 메모 (자동 기록에도 함께 저장됩니다)"></label>
+        <div class="form-actions">
+          <button type="submit" id="rfSubmit" class="btn pri">기록 저장</button>
+          <button type="button" id="btnFillHud" class="btn ghost">현재 HUD 값 채우기</button>
+          <button type="reset" id="rfReset" class="btn ghost">입력 비우기</button>
+        </div>
+      </form>
+    </div>
+  </details>
+
+  <!-- ================= 수역 지도 (토글로 열기) ================= -->
+  <section class="card map-card" id="mapCard" aria-labelledby="mapTitle" hidden>
+    <div class="card-head">
+      <div>
+        <h2 id="mapTitle">수역 지도</h2>
+        <p class="sub">수역(맵) 배경 위에 조과 위치를 표시합니다 · 노란 점 = 현재 위치 · 점 크기 = 무게 · 휠로 확대, 드래그로 이동, 점을 누르면 기록 선택</p>
       </div>
+      <div class="map-tools">
+        <select id="mapFilter" aria-label="지도에 표시할 장소">
+          <option value="">이 수역의 모든 장소</option>
+        </select>
+        <button id="mapZoomIn" type="button" class="icon-btn" title="확대" aria-label="지도 확대">＋</button>
+        <button id="mapZoomOut" type="button" class="icon-btn" title="축소" aria-label="지도 축소">－</button>
+        <button id="mapFit" type="button" class="icon-btn" title="전체 보기" aria-label="지도 전체 보기">⤢</button>
+      </div>
+    </div>
+    <div class="map-bar">
+      <span id="mapBounds" class="map-bounds"></span>
+      <div class="map-bar-actions">
+        <button id="mapCustomBtn" type="button" class="btn small ghost" title="내 PC의 지도 이미지를 현재 수역의 좌표 범위에 맞춰 배경으로 표시합니다">🖼 내 지도 이미지</button>
+        <input type="file" id="mapCustomFile" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml,image/*" hidden>
+        <button id="mapCustomClear" type="button" class="btn small ghost" hidden>기본 지도로</button>
+      </div>
+    </div>
+    <div class="map-wrap" id="mapWrap">
+      <canvas id="mapCanvas" aria-label="조과 좌표 지도"></canvas>
+      <div id="mapBadge" class="map-badge" aria-live="polite"></div>
+      <div id="mapTip" class="map-tip" hidden></div>
+      <div id="mapLegend" class="map-legend"></div>
+      <div id="mapHud" class="map-hud">현재 위치 —</div>
+      <div id="mapEmpty" class="map-empty">이 수역에 아직 조과가 없어요 · 기록을 추가하면 좌표에 점이 찍힙니다</div>
+    </div>
+  </section>
+
+  <!-- ================= 요약 통계 (접힘) ================= -->
+  <details class="card details-card stats-card" id="statsCard">
+    <summary><span class="details-title">📊 요약 통계</span><span class="details-hint">필터가 통계에도 적용됩니다 · 어종/스팟 줄을 누르면 필터로 좁혀 줍니다</span></summary>
+    <div class="details-body">
       <div class="stat-chips" id="statChips"></div>
       <div class="stats-grid">
         <div class="stat-block">
@@ -161,20 +218,13 @@
           <div id="statSpots" class="bar-list"></div>
         </div>
       </div>
-    </section>
+    </div>
+  </details>
 
-  </div>
-
-  <!-- ================= 오른쪽: 자동 기록 · 입력 폼 ================= -->
-  <aside class="col-right">
-
-    <section class="card capture-card" aria-labelledby="captureTitle">
-      <div class="card-head">
-        <h2 id="captureTitle">자동 기록</h2>
-        <span id="captureDot" class="rec-dot" title="자동 기록 꺼짐"></span>
-      </div>
-
-      <button id="btnShare" type="button" class="btn big pri">📺 게임 화면 공유 시작</button>
+  <!-- ================= 자동 기록 · OCR 설정 (접힘) ================= -->
+  <details class="card details-card capture-card" id="captureCard">
+    <summary><span class="details-title">⚙ 자동 기록 · OCR 설정</span><span class="details-hint">데모 · HUD · 마지막 인식 · OCR 로그</span></summary>
+    <div class="details-body">
       <button id="btnDemo" type="button" class="btn big ghost">🎬 데모 화면으로 연습하기</button>
 
       <p class="help">
@@ -241,64 +291,9 @@
       </div>
 
       <div class="capture-log" id="captureLog" aria-live="polite"></div>
-    </section>
+    </div>
+  </details>
 
-    <section class="card form-card" aria-labelledby="formTitle">
-      <div class="card-head">
-        <h2 id="formTitle">기록 추가</h2>
-        <button id="btnCancelEdit" type="button" class="btn small ghost" hidden>수정 취소</button>
-      </div>
-      <form id="recordForm" class="record-form" autocomplete="off">
-        <div class="row">
-          <label>어종 *
-            <input id="rfFish" required list="fishList" placeholder="예: 비늘 잉어" autocomplete="off">
-            <div id="fishHint" class="fish-hint" aria-live="polite"></div>
-          </label>
-          <label>장소(수역 · 스팟)<input id="rfMap" list="mapList" placeholder="예: 모기 호수"></label>
-        </div>
-        <div id="mapHint" class="fish-hint" aria-live="polite"></div>
-        <datalist id="fishList"></datalist>
-        <datalist id="mapList"></datalist>
-        <div class="row">
-          <label>무게 *
-            <div class="unit-input">
-              <input id="rfWeight" type="number" step="any" min="0" required placeholder="0">
-              <select id="rfWeightUnit"><option value="g">g</option><option value="kg">kg</option></select>
-            </div>
-          </label>
-          <label>길이 (cm)<input id="rfLength" type="number" step="0.1" min="0"></label>
-        </div>
-        <div class="row three">
-          <label>X 좌표<input id="rfX" type="number" step="any"></label>
-          <label>Y 좌표<input id="rfY" type="number" step="any"></label>
-          <label>방향 (°)<input id="rfDir" type="number" step="1" min="0" max="359"></label>
-        </div>
-        <div class="row three">
-          <label>게임 시간<input id="rfTime" type="text" placeholder="14:30" maxlength="5"></label>
-          <label>기온 (°C)<input id="rfTemp" type="number" step="0.1"></label>
-          <label>바람 (m/s)<input id="rfWind" type="number" step="0.1" min="0"></label>
-        </div>
-        <div class="row">
-          <label>날씨<select id="rfWeather"></select></label>
-          <label>낚시 종류
-            <select id="rfTackle">
-              <option value="">선택 안 함</option>
-              <option value="스피닝">스피닝</option>
-              <option value="바텀">바텀</option>
-              <option value="텔레스코픽">텔레스코픽</option>
-            </select>
-          </label>
-        </div>
-        <label>메모<input id="rfMemo" maxlength="200" placeholder="채비 · 미끼 · 포인트 메모 (자동 기록에도 함께 저장됩니다)"></label>
-        <div class="form-actions">
-          <button type="submit" id="rfSubmit" class="btn pri">기록 저장</button>
-          <button type="button" id="btnFillHud" class="btn ghost">현재 HUD 값 채우기</button>
-          <button type="reset" id="rfReset" class="btn ghost">입력 비우기</button>
-        </div>
-      </form>
-    </section>
-
-  </aside>
 </main>
 
 <footer class="footer">
@@ -375,17 +370,19 @@
   <div class="help-body">
     <ol class="help-steps">
       <li><b>여는 방법</b> — 이 폴더를 로컬 서버로 열거나 Cloudflare Workers에 올려 HTTPS 주소로 엽니다. (README의 ‘PC에서 실행하기’ 참고) Chrome 또는 Edge 최신 버전을 권장합니다.</li>
-      <li><b>화면 공유</b> — <b>게임 화면 공유 시작</b>을 누르고, 뜨는 창에서 <b>창</b> 탭 → <b>Russian Fishing 4</b>를 고릅니다. 브라우저 탭을 다른 곳으로 전환하면 게임 화면이 가려지므로, 화면 공유 중에는 이 기록기를 <b>다른 모니터</b>에 두거나 게임을 창 모드로 작게 두는 걸 권장합니다. (탭을 그대로 공유해도 됩니다.)</li>
-      <li><b>영역 맞추기</b> — <b>화면 영역 맞추기</b>에서 상자 4개(조과 팝업, 상단 HUD, 좌표, 나침반)를 실제 게임 UI에 맞춥니다. 해상도 프리셋을 먼저 적용하고 미세 조정하세요. <b>이 영역으로 OCR 테스트</b>로 글자가 제대로 읽히는지 바로 확인할 수 있습니다.</li>
-      <li><b>낚시하기</b> — 이제 게임에서 낚시만 하면 됩니다. 조과 창(어종·무게·길이)이 뜨면 글자가 바뀐 것을 감지해 한 번만 읽고, 그때의 좌표·방향·시간·기온·바람·날씨와 함께 저장합니다.</li>
-      <li><b>고치기</b> — 잘못 읽힌 값은 표의 ✎로 수정하거나, ‘마지막 인식’의 <b>인식 결과를 폼에 채우기</b>로 고쳐 저장하세요. 방향은 나침반 색상으로 자동 계산되지만, 잘 안 되면 <b>현재 위치·방향 직접 입력</b>에서 넣을 수 있습니다.</li>
+      <li><b>화면 공유</b> — 상단의 <b>게임 화면 공유 시작</b>을 누르고, 뜨는 창에서 <b>창</b> 탭 → <b>Russian Fishing 4</b>를 고릅니다. 화면 영상은 브라우저 밖으로 나가지 않고, 글자만 읽어 이 컴퓨터에 저장합니다.</li>
+      <li><b>영역 맞추기</b> — <b>영역 맞추기</b>에서 상자 4개(조과 팝업, 상단 HUD, 좌표, 나침반)를 실제 게임 UI에 맞춥니다. 해상도 프리셋을 먼저 적용하고 미세 조정하세요. <b>이 영역으로 OCR 테스트</b>로 글자가 제대로 읽히는지 바로 확인할 수 있습니다.</li>
+      <li><b>낚시하기</b> — 이제 게임에서 낚시만 하면 됩니다. 조과 창(어종·무게·길이)이 뜨면 그 순간의 화면을 떠 두고 한 번 읽어, 메모장에 <b>잡은 시간 · 물고기 이름 · 무게 · 플레이 시간</b> 한 줄로 적습니다. 무게를 못 읽어도 어종을 사전에서 알아보면 어종만이라도 기록합니다.</li>
+      <li><b>메모장 활용</b> — <b>📋 복사</b>로 보이는 조과를 한 줄씩 복사해 카톡·메모장에 붙여넣고, <b>CSV</b>로 파일로 내보냅니다. 행의 📋는 그 줄만 복사, ✎는 수정, ✕는 삭제입니다.</li>
+      <li><b>지도 · 통계 · 고급 설정</b> — <b>🗺 지도 보기</b>, <b>📊 요약 통계</b>, <b>⚙ 자동 기록 · OCR 설정</b>은 접혀 있습니다. 필요할 때만 펼쳐 쓰세요. 잘못 읽힌 값은 <b>✍ 직접 기록 추가</b>에서 고치거나, ‘마지막 인식’의 <b>인식 결과를 폼에 채우기</b>로 다시 저장하세요.</li>
     </ol>
     <h3>알아두세요</h3>
     <ul class="help-list">
       <li><b>어종 이름 자동 보정</b> — 한국어 어종 사전(kr.rf4-stat.com 기준 252종)이 들어 있어, OCR이 ‘봉어’처럼 살짝 잘못 읽어도 ‘붕어’처럼 사전의 정확한 어종 이름으로 자동 보정합니다. 직접 입력할 때도 비슷한 어종을 추천하고, 저장할 때 사전 이름으로 맞춰 줍니다.</li>
+      <li><b>플레이 시간</b> — 화면 공유를 시작한 순간부터 잡은 순간까지 흐른 시간입니다(예: 00:14:32). 공유를 다시 시작하면 00:00:00부터 다시 셉니다.</li>
       <li>모든 기록은 이 브라우저(<code>localStorage</code>)에만 저장됩니다. 시크릿 창은 닫으면 사라지고, 브라우저 데이터를 지워도 사라집니다. 가끔 <b>JSON 내보내기</b>로 백업하세요. 다른 PC에서는 JSON 가져오기로 옮길 수 있습니다.</li>
       <li>OCR 엔진(Tesseract.js)과 한국어·영어 글자 데이터는 첫 사용 때 인터넷(CDN)에서 받아옵니다. 처음 준비에 20~60초 걸릴 수 있습니다.</li>
-      <li><b>수역(맵) 지도</b> — 지도 카드 위의 <b>수역(맵) 선택</b>에서 RF4 수역 18곳을 고르면 그 수역의 게임 지도(지형·수심·좌표 격자)가 배경으로 깔리고, 조과는 입력한 X:Y 좌표 그대로 놓입니다. 기록의 장소가 수역 이름(모기 호수, 벨라야 강 …)이면 그 수역 지도에 표시되고, 수역 이름을 직접 입력해도 지도가 그 수역으로 바뀝니다. <b>내 지도 이미지</b>로 원하는 그림을 불러와 현재 수역의 좌표 범위에 맞춰 배경으로 쓸 수도 있습니다(작은 이미지는 브라우저에 저장).</li>
+      <li><b>수역(맵) 지도</b> — 상단 수역 선택에서 RF4 수역 18곳을 고르면 그 수역의 게임 지도(지형·수심·좌표 격자)가 배경으로 깔리고, 조과는 입력한 X:Y 좌표 그대로 놓입니다. <b>내 지도 이미지</b>로 원하는 그림을 불러와 현재 수역의 좌표 범위에 맞춰 배경으로 쓸 수도 있습니다(작은 이미지는 브라우저에 저장).</li>
       <li>날씨는 RF4에서 주로 아이콘으로 표시되어 글자 인식이 안 될 수 있습니다. 이때는 폼이나 HUD 보정에서 직접 고르세요.</li>
       <li>저사양 모드에서는 조과 창만 초당 5장, HUD는 3초에 한 번 확인하고, 글자가 바뀐 칸만 OCR을 돌려 CPU·메모리 사용을 줄입니다.</li>
       <li>무료로 쓰는 도구이며, 게임의 이용 약관을 확인한 뒤 사용하세요. 화면 읽기는 게임 조작에 영향을 주지 않습니다.</li>
