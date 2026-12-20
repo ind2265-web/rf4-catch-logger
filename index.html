@@ -37,24 +37,56 @@
     <section class="card map-card" aria-labelledby="mapTitle">
       <div class="card-head">
         <div>
-          <h2 id="mapTitle">스팟 지도</h2>
-          <p class="sub">노란 점 = 현재 위치 · 점 크기 = 무게 · 휠로 확대, 드래그로 이동, 점을 누르면 기록 선택</p>
+          <h2 id="mapTitle">수역 지도</h2>
+          <p class="sub">RF4 수역(맵) 배경 위에 조과 위치를 표시합니다 · 노란 점 = 현재 위치 · 점 크기 = 무게 · 휠로 확대, 드래그로 이동, 점을 누르면 기록 선택</p>
         </div>
         <div class="map-tools">
           <select id="mapFilter" aria-label="지도에 표시할 장소">
-            <option value="">모든 장소</option>
+            <option value="">이 수역의 모든 장소</option>
           </select>
           <button id="mapZoomIn" type="button" class="icon-btn" title="확대" aria-label="지도 확대">＋</button>
           <button id="mapZoomOut" type="button" class="icon-btn" title="축소" aria-label="지도 축소">－</button>
           <button id="mapFit" type="button" class="icon-btn" title="전체 보기" aria-label="지도 전체 보기">⤢</button>
         </div>
       </div>
+      <div class="map-bar">
+        <label class="map-pick" for="mapWaterbody">
+          <span>수역(맵) 선택</span>
+          <select id="mapWaterbody" aria-label="수역(맵) 선택">
+            <option value="level_001_lake" selected>모기 호수</option>
+            <option value="level_002_kirzah_river">굽이치는 시내</option>
+            <option value="level_004_torfyanoe_ozero">올드 버그 호수</option>
+            <option value="level_010_belaya">벨라야 강</option>
+            <option value="level_003_viiveri_lake">쿠오리 호수</option>
+            <option value="level_007_grass_lake">곰 호수</option>
+            <option value="level_005_volhov">볼호프 강</option>
+            <option value="level_013_sev_don">세베르스키 도네츠 강</option>
+            <option value="level_008_sura_river">수라 강</option>
+            <option value="level_006_ladoga">라도가 호수</option>
+            <option value="level_014_carp_lake">엠버 호수</option>
+            <option value="level_011_ladoga_02">라도가 군도</option>
+            <option value="level_009_ahtuba">아흐투바 강</option>
+            <option value="level_018_moskitnoe">카퍼 호수</option>
+            <option value="level_015_tunguska">로어 퉁구스카 강</option>
+            <option value="level_016_yama">야마 강</option>
+            <option value="level_012_north_sea">노르웨이 해</option>
+            <option value="level_019_american_pond">엘크 호수</option>
+          </select>
+        </label>
+        <span id="mapBounds" class="map-bounds"></span>
+        <div class="map-bar-actions">
+          <button id="mapCustomBtn" type="button" class="btn small ghost" title="내 PC의 지도 이미지를 현재 수역의 좌표 범위에 맞춰 배경으로 표시합니다">🖼 내 지도 이미지</button>
+          <input type="file" id="mapCustomFile" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml,image/*" hidden>
+          <button id="mapCustomClear" type="button" class="btn small ghost" hidden>기본 지도로</button>
+        </div>
+      </div>
       <div class="map-wrap" id="mapWrap">
         <canvas id="mapCanvas" aria-label="조과 좌표 지도"></canvas>
+        <div id="mapBadge" class="map-badge" aria-live="polite"></div>
         <div id="mapTip" class="map-tip" hidden></div>
         <div id="mapLegend" class="map-legend"></div>
         <div id="mapHud" class="map-hud">현재 위치 —</div>
-        <div id="mapEmpty" class="map-empty">아직 그릴 조과가 없어요.<br>물고기를 잡거나 기록을 추가하면 좌표에 점이 찍힙니다.</div>
+        <div id="mapEmpty" class="map-empty">이 수역에 아직 조과가 없어요 · 기록을 추가하면 좌표에 점이 찍힙니다</div>
       </div>
     </section>
 
@@ -222,8 +254,9 @@
             <input id="rfFish" required list="fishList" placeholder="예: 비늘 잉어" autocomplete="off">
             <div id="fishHint" class="fish-hint" aria-live="polite"></div>
           </label>
-          <label>장소<input id="rfMap" list="mapList" placeholder="예: 모스크바 강"></label>
+          <label>장소(수역 · 스팟)<input id="rfMap" list="mapList" placeholder="예: 모기 호수"></label>
         </div>
+        <div id="mapHint" class="fish-hint" aria-live="polite"></div>
         <datalist id="fishList"></datalist>
         <datalist id="mapList"></datalist>
         <div class="row">
@@ -352,6 +385,7 @@
       <li><b>어종 이름 자동 보정</b> — 한국어 어종 사전(kr.rf4-stat.com 기준 252종)이 들어 있어, OCR이 ‘봉어’처럼 살짝 잘못 읽어도 ‘붕어’처럼 사전의 정확한 어종 이름으로 자동 보정합니다. 직접 입력할 때도 비슷한 어종을 추천하고, 저장할 때 사전 이름으로 맞춰 줍니다.</li>
       <li>모든 기록은 이 브라우저(<code>localStorage</code>)에만 저장됩니다. 시크릿 창은 닫으면 사라지고, 브라우저 데이터를 지워도 사라집니다. 가끔 <b>JSON 내보내기</b>로 백업하세요. 다른 PC에서는 JSON 가져오기로 옮길 수 있습니다.</li>
       <li>OCR 엔진(Tesseract.js)과 한국어·영어 글자 데이터는 첫 사용 때 인터넷(CDN)에서 받아옵니다. 처음 준비에 20~60초 걸릴 수 있습니다.</li>
+      <li><b>수역(맵) 지도</b> — 지도 카드 위의 <b>수역(맵) 선택</b>에서 RF4 수역 18곳을 고르면 그 수역의 게임 지도(지형·수심·좌표 격자)가 배경으로 깔리고, 조과는 입력한 X:Y 좌표 그대로 놓입니다. 기록의 장소가 수역 이름(모기 호수, 벨라야 강 …)이면 그 수역 지도에 표시되고, 수역 이름을 직접 입력해도 지도가 그 수역으로 바뀝니다. <b>내 지도 이미지</b>로 원하는 그림을 불러와 현재 수역의 좌표 범위에 맞춰 배경으로 쓸 수도 있습니다(작은 이미지는 브라우저에 저장).</li>
       <li>날씨는 RF4에서 주로 아이콘으로 표시되어 글자 인식이 안 될 수 있습니다. 이때는 폼이나 HUD 보정에서 직접 고르세요.</li>
       <li>저사양 모드에서는 조과 창만 초당 5장, HUD는 3초에 한 번 확인하고, 글자가 바뀐 칸만 OCR을 돌려 CPU·메모리 사용을 줄입니다.</li>
       <li>무료로 쓰는 도구이며, 게임의 이용 약관을 확인한 뒤 사용하세요. 화면 읽기는 게임 조작에 영향을 주지 않습니다.</li>

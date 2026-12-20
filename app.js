@@ -18,7 +18,36 @@ const LS = {
   records: 'rf4catchlog.records.v1',
   settings: 'rf4catchlog.settings.v1',
   hud: 'rf4catchlog.hud.v1',
+  customMap: 'rf4catchlog.custommap.v1',
 };
+
+/* RF4 수역(맵) 18곳.
+   - 이름: kr.rf4-stat.com 기준 한국어 수역 이름
+   - bounds = [minX, minY, maxX, maxY]: RF4DB 공개 메타데이터의 좌표 범위.
+     지도 그림의 왼쪽 끝 = minX, 오른쪽 끝 = maxX, 위 끝 = maxY, 아래 끝 = minY.
+   - 지도 그림: RF4DB가 공개하는 종이 지도 이미지(oss.rf4db.com/game/paper_maps_webp)를
+     maps/ 폴더에 함께 넣어 오프라인에서도 바로 뜨게 했다. */
+const RF4_MAPS = [
+  { id: 'level_001_lake',            ko: '모기 호수',            en: 'Mosquito Lake',          level: 1,  bounds: [30, 34, 112, 115],      img: 'maps/map_level_001_lake.webp',          aliases: ['Mosquito Lake', '모스키토 호수'] },
+  { id: 'level_002_kirzah_river',    ko: '굽이치는 시내',        en: 'Winding Rivulet',        level: 1,  bounds: [45, 54, 142, 151],      img: 'maps/map_level_002_kirzah.webp',        aliases: ['굽이치는 개울', 'Winding Rivulet', 'Kirzah River'] },
+  { id: 'level_004_torfyanoe_ozero', ko: '올드 버그 호수',       en: 'Old Burg Lake',          level: 12, bounds: [-2, -2, 83, 83],        img: 'maps/map_level_004_torfyanoe.webp',     aliases: ['Old Burg Lake', 'Old Burg'] },
+  { id: 'level_010_belaya',          ko: '벨라야 강',            en: 'Belaya River',           level: 12, bounds: [0, -6, 114, 107],      img: 'maps/map_level_010_belaya.webp',        aliases: ['Belaya River', 'Belaya'] },
+  { id: 'level_003_viiveri_lake',    ko: '쿠오리 호수',          en: 'Kuori Lake',             level: 16, bounds: [53, 53, 149, 149],      img: 'maps/map_level_003_viiveri_lake.webp',  aliases: ['Kuori Lake'] },
+  { id: 'level_007_grass_lake',      ko: '곰 호수',              en: 'Bear Lake',              level: 18, bounds: [4, 3, 95, 93],         img: 'maps/map_level_007_grass_lake.webp',    aliases: ['Bear Lake'] },
+  { id: 'level_005_volhov',          ko: '볼호프 강',            en: 'Volkhov River',          level: 20, bounds: [-9, -8, 210, 208],     img: 'maps/map_level_005_volhov.webp',        aliases: ['Volkhov River', 'Volkhov'] },
+  { id: 'level_013_sev_don',         ko: '세베르스키 도네츠 강', en: 'Seversky Donets River',  level: 22, bounds: [5, 4, 196, 195],       img: 'maps/map_level_013_sev_don.webp',       aliases: ['Seversky Donets River', 'Seversky Donets'] },
+  { id: 'level_008_sura_river',      ko: '수라 강',              en: 'Sura River',             level: 24, bounds: [-5, -4, 162, 165],     img: 'maps/map_level_008_sura_river.webp',    aliases: ['Sura River', 'Sura'] },
+  { id: 'level_006_ladoga',          ko: '라도가 호수',          en: 'Ladoga Lake',            level: 26, bounds: [5, 0, 102, 97],        img: 'maps/map_level_006_ladoga.webp',        aliases: ['Ladoga Lake'] },
+  { id: 'level_014_carp_lake',       ko: '엠버 호수',            en: 'The Amber Lake',         level: 26, bounds: [0, 18, 194, 213],      img: 'maps/map_level_014_carp_lake.webp',     aliases: ['Amber Lake', 'The Amber Lake'] },
+  { id: 'level_011_ladoga_02',       ko: '라도가 군도',          en: 'Ladoga Archipelago',     level: 27, bounds: [-25, -25, 625, 625],   img: 'maps/map_level_011_ladoga_02.webp',     aliases: ['Ladoga archipelago', 'Ladoga Archipelago'] },
+  { id: 'level_009_ahtuba',          ko: '아흐투바 강',          en: 'Akhtuba River',          level: 28, bounds: [-8, -7, 208, 207],     img: 'maps/map_level_009_ahtuba.webp',        aliases: ['악투바 강', 'Akhtuba River', 'Akhtuba'] },
+  { id: 'level_018_moskitnoe',       ko: '카퍼 호수',            en: 'Copper Lake',            level: 29, bounds: [23, 23, 78, 78],       img: 'maps/map_level_018_moskitnoe.webp',     aliases: ['코퍼 호수', 'Copper Lake', 'Copper lake'] },
+  { id: 'level_015_tunguska',        ko: '로어 퉁구스카 강',     en: 'Lower Tunguska River',   level: 30, bounds: [-10, -10, 251, 251],   img: 'maps/map_level_015_tunguska.webp',      aliases: ['니즈냐야 퉁구스카 강', 'Nizhnyaya Tunguska', 'Lower Tunguska River'] },
+  { id: 'level_016_yama',            ko: '야마 강',              en: 'Yama River',             level: 32, bounds: [-12, -12, 310, 311],   img: 'maps/map_level_016_yama.webp',          aliases: ['Yama River', 'Yama'] },
+  { id: 'level_012_north_sea',       ko: '노르웨이 해',          en: 'Norwegian Sea',          level: 34, bounds: [-40, -40, 1036, 1036], img: 'maps/map_level_012_north_sea.webp',     aliases: ['Norwegian Sea'] },
+  { id: 'level_019_american_pond',   ko: '엘크 호수',            en: 'Elk Lake',               level: 1,  bounds: [38, 38, 162, 162],      img: 'maps/map_level_019_american_pond.webp', aliases: ['Elk Lake'] },
+];
+const RF4_MAP_BY_ID = new Map(RF4_MAPS.map(m => [m.id, m]));
 
 const REGION_KEYS = ['catch', 'hudTop', 'hudBottom', 'compass'];
 const REGION_META = {
@@ -28,52 +57,58 @@ const REGION_META = {
   compass:   { label: '나침반 (방향 색상 분석)', short: '나침반', color: '#c39bff' },
 };
 
-/* RF4 기본 UI 배치(16:9, UI 크기 100%)를 참고한 시작 위치.
-   실제 게임 화면에서 ‘화면 영역 맞추기’로 드래그해 맞추는 것을 전제로 한다. */
+/* RF4 실제 UI 배치(16:9, UI 크기 100%)를 기준으로 한 영역.
+   - 조과 창(이름·무게·길이 배지)은 화면 가운데 기준: x 0.24~0.76 · y 0.04~0.182
+     (실제 3840×2160 RF4 4.0.25034 한국어 화면 실측: 이름 y 6.2~10.4%, 배지 y 12.4~15.4%)
+   - 시계·기온·바람·날씨 / 좌표 / 나침반은 오른쪽·아래 모서리 기준.
+   - 16:9 가 아닌 화면(16:10, 21:9)에서는 가운데 요소는 화면 높이 기준 16:9 판 폭으로,
+     오른쪽·아래 요소는 높이에서 계산한 16:9 판의 모서리 기준으로 위치를 옮긴다.
+   실제 게임 ‘화면(UI) 크기’ 설정이 다르면 ‘화면 영역 맞추기’로 미세 조정한다. */
+const REGION_REV = 2;
 const REGION_PRESETS = {
   '1920x1080': {
     label: '1920×1080 (FHD) 기본',
     regions: {
-      catch:     { x0: 0.240, y0: 0.042, x1: 0.760, y1: 0.185 },
-      hudTop:    { x0: 0.895, y0: 0.004, x1: 0.998, y1: 0.128 },
-      hudBottom: { x0: 0.912, y0: 0.904, x1: 0.990, y1: 0.964 },
-      compass:   { x0: 0.872, y0: 0.790, x1: 0.999, y1: 0.978 },
+      catch:     { x0: 0.240, y0: 0.040, x1: 0.760, y1: 0.182 },
+      hudTop:    { x0: 0.892, y0: 0.003, x1: 0.999, y1: 0.130 },
+      hudBottom: { x0: 0.908, y0: 0.905, x1: 0.993, y1: 0.966 },
+      compass:   { x0: 0.873, y0: 0.793, x1: 1.000, y1: 0.985 },
     },
   },
   '2560x1440': {
     label: '2560×1440 (QHD) 기본',
     regions: {
-      catch:     { x0: 0.255, y0: 0.048, x1: 0.745, y1: 0.180 },
-      hudTop:    { x0: 0.905, y0: 0.008, x1: 0.998, y1: 0.124 },
-      hudBottom: { x0: 0.920, y0: 0.910, x1: 0.988, y1: 0.960 },
-      compass:   { x0: 0.884, y0: 0.800, x1: 0.998, y1: 0.972 },
+      catch:     { x0: 0.240, y0: 0.040, x1: 0.760, y1: 0.182 },
+      hudTop:    { x0: 0.892, y0: 0.003, x1: 0.999, y1: 0.130 },
+      hudBottom: { x0: 0.908, y0: 0.905, x1: 0.993, y1: 0.966 },
+      compass:   { x0: 0.873, y0: 0.793, x1: 1.000, y1: 0.985 },
     },
   },
   '3840x2160': {
     label: '3840×2160 (4K UHD) 기본',
     regions: {
-      catch:     { x0: 0.265, y0: 0.050, x1: 0.735, y1: 0.175 },
-      hudTop:    { x0: 0.912, y0: 0.008, x1: 0.998, y1: 0.118 },
-      hudBottom: { x0: 0.926, y0: 0.914, x1: 0.988, y1: 0.958 },
-      compass:   { x0: 0.892, y0: 0.810, x1: 0.998, y1: 0.970 },
+      catch:     { x0: 0.240, y0: 0.040, x1: 0.760, y1: 0.182 },
+      hudTop:    { x0: 0.892, y0: 0.003, x1: 0.999, y1: 0.130 },
+      hudBottom: { x0: 0.908, y0: 0.905, x1: 0.993, y1: 0.966 },
+      compass:   { x0: 0.873, y0: 0.793, x1: 1.000, y1: 0.985 },
     },
   },
   '16:10': {
     label: '16:10 (1920×1200 · 2560×1600)',
     regions: {
-      catch:     { x0: 0.245, y0: 0.045, x1: 0.755, y1: 0.182 },
-      hudTop:    { x0: 0.898, y0: 0.006, x1: 0.998, y1: 0.122 },
-      hudBottom: { x0: 0.914, y0: 0.908, x1: 0.990, y1: 0.962 },
-      compass:   { x0: 0.876, y0: 0.798, x1: 0.998, y1: 0.974 },
+      catch:     { x0: 0.211, y0: 0.040, x1: 0.789, y1: 0.182 },
+      hudTop:    { x0: 0.880, y0: 0.003, x1: 0.999, y1: 0.130 },
+      hudBottom: { x0: 0.897, y0: 0.905, x1: 0.992, y1: 0.966 },
+      compass:   { x0: 0.858, y0: 0.793, x1: 1.000, y1: 0.985 },
     },
   },
   'ultrawide': {
     label: '21:9 울트라와이드 기본',
     regions: {
-      catch:     { x0: 0.330, y0: 0.050, x1: 0.670, y1: 0.180 },
-      hudTop:    { x0: 0.918, y0: 0.008, x1: 0.997, y1: 0.118 },
-      hudBottom: { x0: 0.930, y0: 0.912, x1: 0.990, y1: 0.958 },
-      compass:   { x0: 0.896, y0: 0.808, x1: 0.998, y1: 0.968 },
+      catch:     { x0: 0.304, y0: 0.040, x1: 0.696, y1: 0.182 },
+      hudTop:    { x0: 0.918, y0: 0.003, x1: 0.999, y1: 0.130 },
+      hudBottom: { x0: 0.930, y0: 0.905, x1: 0.995, y1: 0.966 },
+      compass:   { x0: 0.904, y0: 0.793, x1: 1.000, y1: 0.985 },
     },
   },
 };
@@ -82,11 +117,11 @@ const REGION_PRESETS = {
 const DEMO_LOOP = 17.0;
 const DEMO_SCRIPT = [
   { popupFrom: 1.4, popupTo: 4.4, fish: { name: '비늘 잉어', weight: '2.45 kg', length: '58 cm' },
-    hud: { clock: '06:40', temp: '5.4°C', wind: '3.2 m/s', weather: '맑음', coord: '78:112', heading: 135 } },
+    hud: { clock: '06:40', temp: '5.4°C', wind: '3.2 m/s', weather: '맑음', coord: '78:78', heading: 135 } },
   { popupFrom: 6.4, popupTo: 9.2, fish: { name: '붕어', weight: '0.42 kg', length: '24 cm' },
-    hud: { clock: '06:52', temp: '5.8°C', wind: '2.6 m/s', weather: '맑음', coord: '80:110', heading: 168 } },
+    hud: { clock: '06:52', temp: '5.8°C', wind: '2.6 m/s', weather: '맑음', coord: '80:76', heading: 168 } },
   { popupFrom: 11.2, popupTo: 14.2, fish: { name: '무지개 송어', weight: '1.36 kg', length: '44 cm' },
-    hud: { clock: '07:05', temp: '6.1°C', wind: '4.1 m/s', weather: '흐림', coord: '77:115', heading: 210 } },
+    hud: { clock: '07:05', temp: '6.1°C', wind: '4.1 m/s', weather: '흐림', coord: '75:86', heading: 210 } },
 ];
 
 /* --------------------------------------------------------------------------
@@ -97,6 +132,7 @@ const els = {};
 [
   'pillShare', 'pillOcr', 'pillCount', 'btnOpenCalib', 'btnOpenHelp',
   'mapFilter', 'mapZoomIn', 'mapZoomOut', 'mapFit', 'mapWrap', 'mapCanvas', 'mapTip', 'mapLegend', 'mapHud', 'mapEmpty',
+  'mapWaterbody', 'mapBadge', 'mapBounds', 'mapCustomBtn', 'mapCustomFile', 'mapCustomClear', 'mapHint',
   'btnExportCsv', 'btnExportJson', 'btnImportJson', 'importFile', 'fSearch', 'fSpecies', 'fSpot', 'fWeather', 'fSort',
   'recordsTable', 'recordsBody', 'recordsEmpty', 'tableCount', 'btnClearAll', 'statChips', 'statSpecies', 'statSpots',
   'captureDot', 'btnShare', 'btnDemo', 'captureStats', 'chkLowSpec', 'sensVal', 'rngSens', 'selLang',
@@ -284,8 +320,8 @@ function sanitizeRegions(regs) {
 }
 function loadSettings() {
   const def = {
-    lowSpec: false, sensitivity: 8, lang: 'kor+eng', map: '', tackle: '', memo: '',
-    compass: true, regions: cloneRegions(REGION_PRESETS['1920x1080'].regions), preset: '1920x1080',
+    lowSpec: false, sensitivity: 8, lang: 'kor+eng', map: RF4_MAPS[0].ko, mapId: RF4_MAPS[0].id, tackle: '', memo: '',
+    compass: true, regions: cloneRegions(REGION_PRESETS['1920x1080'].regions), preset: '1920x1080', regionRev: REGION_REV,
   };
   try {
     const raw = JSON.parse(localStorage.getItem(LS.settings) || 'null');
@@ -295,11 +331,23 @@ function loadSettings() {
     out.sensitivity = clamp(Math.round(NUM(raw.sensitivity) != null ? NUM(raw.sensitivity) : 8), 2, 30);
     out.lang = raw.lang === 'eng' ? 'eng' : 'kor+eng';
     out.map = String(raw.map || '').slice(0, 60);
+    out.mapId = RF4_MAP_BY_ID.has(raw.mapId) ? raw.mapId : (function () {
+      const wb = waterbodyByName(out.map);
+      return wb ? wb.id : def.mapId;
+    })();
+    // 예전 버전에서 장소를 비워 두었으면 현재 수역 이름을 기본 장소로 채운다
+    if (!out.map && raw.mapId == null) out.map = (RF4_MAP_BY_ID.get(out.mapId) || RF4_MAPS[0]).ko;
     out.tackle = ['스피닝', '바텀', '텔레스코픽'].includes(raw.tackle) ? raw.tackle : '';
     out.memo = String(raw.memo || '').slice(0, 200);
     out.compass = raw.compass !== false;
     out.regions = sanitizeRegions(raw.regions) || def.regions;
     out.preset = typeof raw.preset === 'string' ? raw.preset : 'custom';
+    // 이전 버전의 어림 프리셋(regionRev 1)은 실제 RF4 배치 기준으로 한 번 갱신한다. 직접 조정한 custom 은 유지.
+    out.regionRev = Number(raw.regionRev) || 1;
+    if (out.regionRev < REGION_REV) {
+      if (REGION_PRESETS[out.preset]) out.regions = cloneRegions(REGION_PRESETS[out.preset].regions);
+      out.regionRev = REGION_REV;
+    }
     return out;
   } catch (e) { return def; }
 }
@@ -335,6 +383,7 @@ function sanitizeRecord(r) {
     temp: numOrNull(r.temp), wind: numOrNull(r.wind),
     weather: WEATHERS.includes(r.weather) ? r.weather : (r.weather ? String(r.weather).slice(0, 20) : null),
     map: String(r.map || '').slice(0, 60), tackle: String(r.tackle || '').slice(0, 30),
+    mapId: RF4_MAP_BY_ID.has(r.mapId) ? r.mapId : ((waterbodyByName(r.map) || {}).id || ''),
     memo: String(r.memo || '').slice(0, 200),
     source: ['auto', 'manual', 'demo', 'import'].includes(r.source) ? r.source : 'manual',
     editedAt: r.editedAt || null,
@@ -475,6 +524,24 @@ function extractFishName(text) {
   cands.sort((a, b) => b.letters - a.letters || a.idx - b.idx);
   return cands[0].line;
 }
+/* OCR 이 ‘g’를 ‘9’로 잘못 읽는 경우(159 g → 1599)나 단위를 놓친 경우를
+   길이와의 무게 밀도(무게 g ÷ 길이 cm³)로 걸러 바로잡는다. */
+function recoverWeight(text, lengthCm) {
+  const s = String(text || '').replace(/k9\b/gi, 'kg').replace(/,/g, '.');
+  const ok = w => lengthCm != null && lengthCm > 0 && (w / Math.pow(lengthCm, 3) >= 0.0008 && w / Math.pow(lengthCm, 3) <= 0.09);
+  // ‘kg’ 단위의 소수점을 놓쳐(g로 읽어야 할 값이 kg으로 읽혀) 숫자가 커진 경우
+  const km = s.match(/(?<![\d.,])(\d{3,6})\s*(?:kg|кг)\b/i);
+  if (km) { const g = +km[1]; if (ok(g)) return g; }
+  if (lengthCm == null) return null;
+  const head = /(?:cm|см)\b/i.test(s) ? s.split(/(?:cm|см)\b/i)[0] : s;
+  const toks = head.match(/(?<![\d.,])\d{2,7}(?![\d.,])/g) || [];
+  for (const tok of toks) {
+    // 끝의 ‘9’가 ‘g’를 잘못 읽은 것일 수 있으니 먼저 의심한다 (1599 → 159)
+    const cands = (tok.endsWith('9') ? [+tok.slice(0, -1)] : []).concat(+tok);
+    for (const cw of cands) if (cw > 0 && cw !== Math.trunc(lengthCm) && ok(cw)) return cw;
+  }
+  return null;
+}
 function parseCatchText(text) {
   const t = String(text || '').replace(/\bk9\b/gi, 'kg');
   const lengthCm = parseLengthCm(t);
@@ -494,6 +561,7 @@ function parseCatchText(text) {
       }
     }
   }
+  if (weightG == null) weightG = recoverWeight(t, lengthCm);
   const rawName = extractFishName(t);
   const sn = snapSpecies(rawName);
   return { name: sn.name, rawName: sn.raw, snapped: sn.snapped, matchScore: sn.score || null, weightG, lengthCm };
@@ -807,6 +875,292 @@ async function ocrHudCanvas(canvas) {
   return { text: parts.join('\n'), confidence: confN ? confSum / confN : 0 };
 }
 
+/* --------------------------------------------------------------------------
+   8-b) 조과(잡은 물고기) 창 전용 판독
+   RF4 조과 창: 화면 가운데 위 흰 글씨 이름 + 그 아래 어두운 회색 알약 배지(무게·길이)
+   + 화면 아래쪽 흰 테두리 버튼 두 개(보관하기 · 풀어주기).
+   게임 UI 크기 설정에 따라 창 내용이 조금 옮겨지거나 커져도 맞도록
+   - 아래쪽 버튼으로 ‘조과 창이 떴는지’를 그림만으로 판단하고
+   - 회색 배지를 찾아 그 높이를 기준으로 이름 칸을 다시 계산하며
+   - 이름·배지를 한 줄씩(PSM 7) 읽는다.
+   -------------------------------------------------------------------------- */
+function catchButtonRegion(W, H) {
+  const halfW = Math.min(0.48, 0.45 * H / W);
+  return { x0: 0.5 - halfW, y0: 0.83, x1: 0.5 + halfW, y1: 0.96 };
+}
+
+/* 아래쪽 가운데의 흰 테두리 버튼 두 개(보관하기 · 풀어주기)를 찾아 조과 창이 떠 있는지 판단 */
+function detectCatchPopup(source) {
+  const size = getSourceSize(source); if (!size) return false;
+  const W = size.w, H = size.h;
+  const { sx, sy, sw, sh } = regionPixelRect(catchButtonRegion(W, H), W, H);
+  if (sw < 60 || sh < 30) return false;
+  const c = document.createElement('canvas'); c.width = sw; c.height = sh;
+  const g = c.getContext('2d', { willReadFrequently: true });
+  try { g.drawImage(source, sx, sy, sw, sh, 0, 0, sw, sh); } catch (e) { return false; }
+  const d = g.getImageData(0, 0, sw, sh).data;
+  try { c.width = 0; c.height = 0; } catch (e) {}
+  const wm = new Uint8Array(sw * sh);
+  for (let k = 0, i = 0; k < sw * sh; k++, i += 4) {
+    const mn = Math.min(d[i], d[i + 1], d[i + 2]), mx = Math.max(d[i], d[i + 1], d[i + 2]);
+    wm[k] = (mn > 185 && mx - mn < 50) ? 1 : 0;
+  }
+  const minL = 0.09 * H, tol = Math.max(3, 0.008 * H), t = Math.max(1, Math.round(H / 700));
+  // 1) 가로로 긴 흰 줄 (버튼의 위·아래 테두리)
+  const runs = [];
+  for (let y = 0; y < sh; y++) {
+    let s = -1, gap = 0;
+    for (let x = 0; x <= sw; x++) {
+      const on = x < sw && wm[y * sw + x] === 1;
+      if (on) { if (s < 0) s = x; gap = 0; }
+      else if (s >= 0) {
+        if (++gap > 2 || x === sw) {
+          const e = x - gap;
+          if (e - s >= minL) runs.push({ y, a: s, b: e });
+          s = -1; gap = 0;
+        }
+      }
+    }
+  }
+  if (runs.length < 4) return false;
+  const colW = (x, ya, yb) => {
+    let n = 0, m = 0;
+    for (let y = Math.ceil(ya); y <= yb; y++) {
+      m++; let hit = 0;
+      for (let dx = -t; dx <= t; dx++) { const X = Math.round(x) + dx; if (X >= 0 && X < sw && wm[y * sw + X] === 1) { hit = 1; break; } }
+      n += hit;
+    }
+    return m ? n / m : 0;
+  };
+  // 2) 위·아래 흰 줄이 같은 폭으로 짝을 이루고, 양옆 세로 테두리도 희고, 속은 비어 있는 직사각형 = 버튼
+  const rects = [];
+  for (let i = 0; i < runs.length; i++) {
+    const A = runs[i];
+    for (let k = i + 1; k < runs.length; k++) {
+      const B = runs[k], dy = B.y - A.y;
+      if (dy < 0.03 * H) continue;
+      if (dy > 0.095 * H) break;
+      if (Math.abs(A.a - B.a) > tol || Math.abs(A.b - B.b) > tol) continue;
+      const L = (A.a + B.a) / 2, R = (A.b + B.b) / 2, ratio = (R - L) / dy;
+      if (ratio < 2.0 || ratio > 6.5) continue;
+      const ya = A.y + dy * 0.15, yb = A.y + dy * 0.85;
+      if (colW(L, ya, yb) < 0.65 || colW(R, ya, yb) < 0.65) continue;
+      const yi = Math.round(A.y + dy * 0.2); let ins = 0, n = 0;
+      for (let x = L + (R - L) * 0.08; x < R - (R - L) * 0.08; x += (R - L) / 30) { n++; if (wm[yi * sw + Math.round(x)]) ins++; }
+      if (n && ins / n >= 0.5) continue;
+      rects.push({ L: L + sx, R: R + sx, T: A.y + sy, B: B.y + sy });
+    }
+  }
+  // 3) 화면 가운데를 사이에 두고 왼쪽·오른쪽에 비슷한 크기의 버튼이 하나씩
+  const mid = W / 2;
+  for (const l of rects) {
+    if (l.R > mid + tol) continue;
+    for (const r of rects) {
+      if (r.L < mid - tol) continue;
+      const hl = l.B - l.T, hr = r.B - r.T, wl = l.R - l.L, wr = r.R - r.L;
+      if (Math.abs(l.T - r.T) < tol * 1.5 && Math.abs(hl - hr) < hl * 0.15 && Math.abs(wl - wr) < wl * 0.15 && Math.abs((mid - l.R) - (r.L - mid)) < 0.03 * H + tol) return true;
+    }
+  }
+  return false;
+}
+
+/* 조과 창의 무게·길이 배지(어둡고 채도 낮은 회색 상자)를 찾아 정규화 상자로 돌려준다 */
+function findCatchChips(source) {
+  const size = getSourceSize(source); if (!size) return [];
+  const W = size.w, H = size.h;
+  const x0 = Math.max(0, Math.floor(W / 2 - 0.42 * H)), x1 = Math.min(W, Math.ceil(W / 2 + 0.42 * H));
+  const y0 = Math.floor(0.07 * H), y1 = Math.min(H, Math.ceil(0.30 * H));
+  const w = x1 - x0, h = y1 - y0; if (w < 40 || h < 20) return [];
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const g = c.getContext('2d', { willReadFrequently: true });
+  try { g.drawImage(source, x0, y0, w, h, 0, 0, w, h); } catch (e) { return []; }
+  const d = g.getImageData(0, 0, w, h).data;
+  try { c.width = 0; c.height = 0; } catch (e) {}
+  const chip = (x, y) => {
+    const i = (y * w + x) * 4, r = d[i], gg = d[i + 1], b = d[i + 2];
+    const mx = Math.max(r, gg, b), mn = Math.min(r, gg, b), a = (r + gg + b) / 3;
+    return mx - mn < 18 && a > 36 && a < 140;
+  };
+  const th = Math.max(2, Math.round(0.006 * H));
+  let by = -1, bn = 0;
+  for (let y = th; y < h - th; y++) {
+    let n = 0;
+    for (let x = 0; x < w; x += 2) if (chip(x, y) && chip(x, y - th) && chip(x, y + th)) n++;
+    if (n > bn) { bn = n; by = y; }
+  }
+  if (by < 0 || bn * 2 < 0.04 * H) return [];
+  {
+    const r0 = Math.max(0, by - Math.round(0.022 * H)), r1 = Math.min(h - 1, by + Math.round(0.022 * H));
+    let bb = by, bm = 0;
+    for (let y = r0; y <= r1; y++) { let n = 0; for (let x = 0; x < w; x++) if (chip(x, y)) n++; if (n > bm) { bm = n; bb = y; } }
+    by = bb;
+  }
+  const runs = []; let st = -1, gap = 0;
+  for (let x = 0; x <= w; x++) {
+    const on = x < w && chip(x, by);
+    if (on) { if (st < 0) st = x; gap = 0; }
+    else if (st >= 0) {
+      if (++gap > 2 || x === w) {
+        const e = x - gap;
+        if (e - st > 0.03 * H && e - st < 0.3 * H) runs.push([st, e]);
+        st = -1; gap = 0;
+      }
+    }
+  }
+  return runs.map(([a, b]) => {
+    let t = by, bt = by; const mid = Math.min(b - 2, a + 3);
+    while (t > 0 && chip(mid, t - 1)) t--;
+    while (bt < h - 1 && chip(mid, bt + 1)) bt++;
+    const ch = bt - t + 1;
+    return { x0: (x0 + a) / W, x1: (x0 + b) / W, y0: (y0 + t) / H, y1: (y0 + bt + 1) / H, chH: ch };
+  }).filter(r => r.chH > 0.015 * H && r.chH < 0.06 * H);
+}
+
+/* 배지 바로 위에 있는 물고기 이름 칸을 배지 높이에 맞춰 계산 */
+function catchNameBoxFromChips(W, H, chips) {
+  if (!chips || !chips.length) return null;
+  chips = chips.slice(0, 2);
+  const k = chips[0], chH = k.chH / H, top = Math.min(...chips.map(c => c.y0));
+  const cx = (Math.min(...chips.map(c => c.x0)) + Math.max(...chips.map(c => c.x1))) / 2 * W;
+  const half = Math.max(9 * chH * H, 0.2 * H);
+  return {
+    x0: Math.max(0, (cx - half) / W), y0: Math.max(0, top - 3.0 * chH),
+    x1: Math.min(1, (cx + half) / W), y1: Math.max(0.01, top - 0.12 * chH),
+  };
+}
+
+/* 어두운 배경 위 밝은 글씨(이름·배지 숫자) 전용 전처리:
+   밝으면서 색이 옅은 흰 글씨만 강조(min채널 − 0.6×색번짐) → 오츠 이진화 → 검은 글씨 / 흰 바탕 */
+function prepWhiteText(source, region, opts) {
+  opts = opts || {};
+  const size = getSourceSize(source); if (!size) return null;
+  const W = size.w, H = size.h;
+  const { sx, sy, sw, sh } = regionPixelRect(region, W, H);
+  if (sw < 4 || sh < 4) return null;
+  const k = (opts.lineH || 90) / sh;
+  const cw = Math.max(16, Math.round(sw * k)), ch = Math.max(12, Math.round(sh * k));
+  const pad = Math.round(ch * 0.35);
+  const c = document.createElement('canvas'); c.width = cw + pad * 2; c.height = ch + pad * 2;
+  const g = c.getContext('2d', { willReadFrequently: true });
+  g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+  g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
+  try { g.drawImage(source, sx, sy, sw, sh, pad, pad, cw, ch); } catch (e) { return null; }
+  const im = g.getImageData(0, 0, c.width, c.height), d = im.data, CW = c.width, CH = c.height;
+  const v = new Float32Array(CW * CH), hist = new Uint32Array(256);
+  for (let i = 0, p = 0; p < CW * CH; i += 4, p++) {
+    const r = d[i], gg = d[i + 1], b = d[i + 2], mn = Math.min(r, gg, b), mx = Math.max(r, gg, b);
+    let val = mn - (mx - mn) * 0.6; val = val < 0 ? 0 : val > 255 ? 255 : val;
+    v[p] = val;
+    const x = p % CW, y = (p / CW) | 0;
+    if (x >= pad && x < pad + cw && y >= pad && y < pad + ch) hist[val | 0]++;
+  }
+  // 오츠 문턱값
+  let tot = 0, sum = 0;
+  for (let t = 0; t < 256; t++) { tot += hist[t]; sum += t * hist[t]; }
+  let wB = 0, sB = 0, best = 0, thr = 128;
+  for (let t = 0; t < 256; t++) {
+    wB += hist[t]; if (!wB) continue;
+    const wF = tot - wB; if (!wF) break;
+    sB += t * hist[t];
+    const mB = sB / wB, mF = (sum - sB) / wF, bt = wB * wF * (mB - mF) * (mB - mF);
+    if (bt > best) { best = bt; thr = t; }
+  }
+  thr = Math.max(thr, opts.min || 110);
+  for (let p = 0, i = 0; p < CW * CH; p++, i += 4) {
+    const x = p % CW, y = (p / CW) | 0, inside = x >= pad && x < pad + cw && y >= pad && y < pad + ch;
+    const on = inside && v[p] > thr;
+    const q = on ? 0 : 255;
+    d[i] = d[i + 1] = d[i + 2] = q; d[i + 3] = 255;
+  }
+  g.putImageData(im, 0, 0);
+  return c;
+}
+
+function catchParsedScore(p) {
+  if (!p) return -1;
+  let s = 0;
+  if (p.name) s += 2;
+  if (p.matched) s += 1;
+  if (p.weightG != null) s += 3;
+  if (p.lengthCm != null) s += 1;
+  return s;
+}
+
+/* 조과 창을 여러 방식(배지 기준 이름·숫자 / 줄 분리 PSM 7 / 통짜 PSM 6)으로 읽고
+   가장 그럴듯한 결과를 고른다. 진단용으로 시도별 원문도 함께 돌려준다. */
+async function recognizeCatch(source, region) {
+  const size = getSourceSize(source); if (!size) return { parsed: parseCatchText(''), text: '', confidence: 0, pass: '', passes: [], chips: 0, popup: false };
+  const W = size.w, H = size.h;
+  const passes = [];
+  const add = (label, parsed, text, confidence) => {
+    if (!text || !String(text).trim()) return;
+    passes.push({ label, parsed, text: String(text).trim(), confidence: confidence || 0 });
+  };
+  const readLines = async (cv, label, priority) => {
+    if (!cv) return;
+    const lines = splitTextLines(cv);
+    if (!lines || !lines.length) { try { cv.width = 0; cv.height = 0; } catch (e) {} return; }
+    try { cv.width = 0; cv.height = 0; } catch (e) {}
+    const parts = []; let cs = 0, cn = 0;
+    for (const lc of lines) {
+      try {
+        const r = await OCR.recognize(lc, priority, { psm: '7' });
+        if (r.text) parts.push(r.text);
+        if (r.confidence) { cs += r.confidence; cn++; }
+      } catch (e) { try { lc.width = 0; lc.height = 0; } catch (e2) {} throw e; }
+    }
+    const text = parts.join('\n');
+    add(label, parseCatchText(text), text, cn ? cs / cn : 0);
+  };
+  const complete = p => p && p.name && p.weightG != null && p.lengthCm != null;
+
+  // 1) 무게·길이 회색 배지를 찾았다면: 배지 숫자칸 + 배지 위 이름칸을 따로 읽는다 (가장 정확)
+  let chips = [];
+  try { chips = findCatchChips(source); } catch (e) { chips = []; }
+  if (chips.length) {
+    const nameBox = catchNameBoxFromChips(W, H, chips);
+    let nameText = '';
+    if (nameBox) {
+      const ncv = prepWhiteText(source, nameBox, { lineH: 100, min: 120 });
+      if (ncv) { const r = await OCR.recognize(ncv, 1, { psm: '7' }); nameText = r.text || ''; }
+    }
+    const statsParts = [];
+    for (const k of chips.slice(0, 2)) {
+      const skip = (k.chH * 0.95) / W; // 왼쪽 아이콘을 잘라낸다
+      const box = { x0: k.x0 + skip, x1: Math.min(1, k.x1), y0: k.y0, y1: k.y1 };
+      const scv = prepWhiteText(source, box, { lineH: 90, min: 110 });
+      if (scv) { const r = await OCR.recognize(scv, 1, { psm: '7' }); if (r.text) statsParts.push(r.text.trim()); }
+    }
+    const text = [nameText.trim(), statsParts.join('  ')].filter(Boolean).join('\n');
+    add('chips', parseCatchText(text), text, 0);
+  }
+
+  // 2) 조과 상자 전체를 대비 강조 전처리 → 가로 줄마다 PSM 7 (한글 이름에 강함)
+  const cv1 = prepareOcrCanvas(source, region, 'catch', 0);
+  await readLines(cv1, 'lines', 1);
+  if (!passes.some(p => complete(p.parsed))) {
+    // 3) 한 덩어리로 PSM 6
+    const cv2 = prepareOcrCanvas(source, region, 'catch', 0);
+    if (cv2) { const r = await OCR.recognize(cv2, 1, { psm: '6' }); add('block', parseCatchText(r.text), r.text, r.confidence); }
+  }
+  if (!passes.some(p => complete(p.parsed))) {
+    // 4) 배율을 바꿔 줄 분리 한 번 더
+    const cv3 = prepareOcrCanvas(source, region, 'catch', 1);
+    await readLines(cv3, 'lines-hi', 1);
+  }
+
+  // 가장 그럴듯한 결과를 고르고, 빠진 항목은 다른 시도에서 채운다
+  const sorted = passes.slice().sort((a, b) => catchParsedScore(b.parsed) - catchParsedScore(a.parsed));
+  const best = sorted[0] || { parsed: parseCatchText(''), text: '', confidence: 0, label: '' };
+  const parsed = { ...best.parsed };
+  if (parsed.weightG == null) { const w = sorted.find(p => p.parsed.weightG != null); if (w) parsed.weightG = w.parsed.weightG; }
+  if (parsed.lengthCm == null) { const l = sorted.find(p => p.parsed.lengthCm != null); if (l) parsed.lengthCm = l.parsed.lengthCm; }
+  if (!parsed.name) { const n = sorted.find(p => p.parsed.name); if (n) { parsed.name = n.parsed.name; parsed.rawName = n.parsed.rawName; parsed.snapped = n.parsed.snapped; parsed.matched = n.parsed.matched; parsed.matchScore = n.parsed.matchScore; } }
+  let popup = false;
+  try { popup = detectCatchPopup(source); } catch (e) {}
+  return { parsed, text: best.text, confidence: best.confidence, pass: best.label || '', passes, chips: chips.length, popup };
+}
+
 /* 나침반 방향: 파란 N 배지와 빨간 S 배지의 무게중심으로 바라보는 각도(0=북, 시계방향) 계산 */
 const compassCanvas = document.createElement('canvas');
 const compassCtx = compassCanvas.getContext('2d', { willReadFrequently: true });
@@ -844,7 +1198,7 @@ function analyzeCompass(source, region) {
 const CAP = {
   active: false, mode: '', stream: null, track: null, demo: null, timer: null,
   frameInfo: '',
-  catch: { prev: null, lastSig: null, lastAt: 0, busy: false, pendingAt: 0, motionStart: 0, forcedAt: 0 },
+  catch: { prev: null, lastSig: null, lastAt: 0, busy: false, pendingAt: 0, motionStart: 0, forcedAt: 0, popupOpen: false, popupDone: false, popupAt: 0, lastPopupFp: null, pendingFp: null, lastPopupCheck: 0, popupSeen: false },
   hud: { prevTop: null, prevBot: null, busy: false, pendingAt: 0, motionStart: 0, lastForced: 0, tentative: {}, promise: null, lastDoneAt: 0, tentRetries: 0 },
   compass: { tentative: null },
   stats: { checks: 0, ocr: 0, hudOcr: 0, skips: 0, saves: 0, startedAt: 0 },
@@ -855,6 +1209,8 @@ function getRegion(k) { return (state.settings.regions && state.settings.regions
 
 function resetCaptureSigs() {
   CAP.catch.prev = null; CAP.catch.lastSig = null; CAP.catch.pendingAt = 0; CAP.catch.motionStart = 0;
+  CAP.catch.popupOpen = false; CAP.catch.popupDone = false; CAP.catch.popupAt = 0; CAP.catch.lastPopupFp = null; CAP.catch.pendingFp = null;
+  CAP.catch.lastPopupCheck = 0; CAP.catch.popupSeen = false;
   CAP.hud.prevTop = null; CAP.hud.prevBot = null; CAP.hud.pendingAt = 0; CAP.hud.motionStart = 0; CAP.hud.tentative = {};
   CAP.hud.lastDoneAt = 0; CAP.hud.tentRetries = 0;
   CAP.compass.tentative = null;
@@ -947,10 +1303,51 @@ function loopTick() {
 
 function checkCatch(now) {
   if (CAP.catch.busy) return;
+  const v = els.shareVideo;
   const sig = regionSignature(getRegion('catch'), 64);
   if (!sig) return;
   const prev = CAP.catch.prev; CAP.catch.prev = sig;
+
+  // 1) 먼저 아래쪽 ‘보관하기 · 풀어주기’ 버튼 그림으로 조과 창이 떴는지 본다 (가장 확실)
+  //    4K 전체 프레임에서도 부담이 없도록 약 0.26초에 한 번만 검사하고, 그 사이는 결과를 재사용한다
+  let popup;
+  if (now - (CAP.catch.lastPopupCheck || 0) >= 260) {
+    CAP.catch.lastPopupCheck = now;
+    popup = detectCatchPopup(v);
+    CAP.catch.popupSeen = popup;
+  } else popup = !!CAP.catch.popupSeen;
+  if (popup) {
+    CAP.catch.pendingAt = 0; CAP.catch.motionStart = 0;
+    if (!CAP.catch.popupOpen) {
+      CAP.catch.popupOpen = true; CAP.catch.popupDone = false; CAP.catch.popupAt = now; CAP.catch.lastPopupFp = null; CAP.catch.pendingFp = null;
+    }
+    if (!CAP.catch.popupDone) {
+      if (now - CAP.catch.popupAt < 140) return; // 창이 나타나는 애니메이션을 잠깐 기다림
+      CAP.catch.popupDone = true;
+      CAP.catch.lastPopupFp = regionSignature(getRegion('catch'), 48);
+      runCatchOcr(sig);
+    } else {
+      // 창을 닫지 않고 다음 물고기 창이 이어서 뜨는 경우(바다 여러 바늘 등) → 이름·숫자 부분이 바뀌면 새 조과로 본다
+      // (닫히는 순간의 화면을 새 물고기로 착각하지 않도록 두 번 연속 같은 변화 + 버튼이 아직 보이는지 확인)
+      const fp = regionSignature(getRegion('catch'), 48);
+      if (fp && CAP.catch.lastPopupFp && sigDiff(fp, CAP.catch.lastPopupFp) > 8) {
+        if (CAP.catch.pendingFp && sigDiff(fp, CAP.catch.pendingFp) <= 8) {
+          CAP.catch.pendingFp = null;
+          if (detectCatchPopup(v)) { CAP.catch.lastPopupFp = fp; runCatchOcr(sig); }
+        } else CAP.catch.pendingFp = fp;
+      } else CAP.catch.pendingFp = null;
+    }
+    return;
+  }
+  if (CAP.catch.popupOpen) {
+    // 조과 창이 닫히는 순간의 변화는 조과가 아니므로 OCR 하지 않고 기준만 새로 잡는다
+    CAP.catch.popupOpen = false; CAP.catch.popupDone = false; CAP.catch.lastPopupFp = null; CAP.catch.pendingFp = null;
+    CAP.catch.pendingAt = 0; CAP.catch.motionStart = 0; CAP.catch.lastSig = sig;
+    return;
+  }
   if (!prev) return;
+
+  // 2) 버튼을 못 찾는 UI(테두리 색이 다른 경우 등)를 위한 예비 감지: 조과 상자 영역의 변화 → 멈췄을 때 읽기
   const thr = state.settings.sensitivity;
   const d = sigDiff(sig, prev);
   if (d >= thr) {
@@ -974,26 +1371,15 @@ async function runCatchOcr(sig) {
   CAP.catch.busy = true; CAP.catch.lastSig = sig; CAP.catch.lastAt = performance.now(); CAP.stats.ocr++;
   try {
     await OCR.ensure();
-    const canvas = prepareOcrCanvas(els.shareVideo, getRegion('catch'), 'catch', 0);
-    if (!canvas) return;
-    let res = await OCR.recognize(canvas, 1);
-    let parsed = parseCatchText(res.text);
-    // 어종이나 무게를 놓쳤으면 다른 배율로 한 번 더 읽어 본다 (조과 창이 떠 있는 동안)
-    if ((!parsed.name || parsed.weightG == null) && CAP.active) {
-      const canvas2 = prepareOcrCanvas(els.shareVideo, getRegion('catch'), 'catch', 1);
-      if (canvas2) {
-        const res2 = await OCR.recognize(canvas2, 1);
-        const parsed2 = parseCatchText(res2.text);
-        const score = p => (p.name ? 1 : 0) + (p.weightG != null ? 1 : 0) + (p.lengthCm != null ? 1 : 0);
-        if (score(parsed2) > score(parsed)) { res = res2; parsed = parsed2; }
-      }
-    }
-    state.lastOcr = { kind: 'catch', text: res.text, parsed, confidence: res.confidence, at: Date.now() };
+    const out = await recognizeCatch(els.shareVideo, getRegion('catch'));
+    const res = { text: out.text, confidence: out.confidence };
+    const parsed = out.parsed;
+    state.lastOcr = { kind: 'catch', text: res.text, parsed, confidence: res.confidence, at: Date.now(), pass: out.pass };
     renderLastOcr();
     if (parsed.name && parsed.weightG != null) {
-      // HUD 값을 최근에 읽은 적이 없으면 지금 읽어서 함께 저장한다.
-      // 값이 바뀐 직후라 ‘두 번 확인’ 대기 중이면 한 번 더 읽어 확인을 끝낸다.
-      if (!state.hud.readAt || Date.now() - state.hud.readAt > 3500) {
+      // 조과를 저장하기 직전의 좌표·시간·날씨를 정확히 쓰기 위해 HUD를 한 번 더 읽어 최신값으로 맞춘다.
+      // (실제 RF4 조과 창에서는 HUD가 가려지므로 그때는 직전에 읽어 둔 값이 그대로 남는다)
+      if (!state.hud.readAt || Date.now() - state.hud.readAt > 250) {
         try { await ensureFreshHudForCatch(); } catch (e) {}
       }
       const rec = addAutoRecord(parsed);
@@ -1006,8 +1392,11 @@ async function runCatchOcr(sig) {
         logCapture('방금 저장한 조과와 같아 건너뛰었습니다.');
       }
     } else {
-      const preview = res.text ? `“${collapse(res.text).slice(0, 46)}”` : '(글자 없음)';
-      logCapture(`조과 창 글자를 읽었지만 어종·무게를 확정하지 못했어요: ${preview}`);
+      const miss = [];
+      if (!parsed.name) miss.push('어종');
+      if (parsed.weightG == null) miss.push('무게');
+      const preview = res.text ? `“${collapse(res.text).slice(0, 60)}”` : '(글자 없음)';
+      logCapture(`조과 창에서 ${miss.join('·') || '조과'}을(를) 읽지 못했어요: ${preview} — ‘화면 영역 맞추기’의 조과 상자와 OCR 테스트를 확인해 주세요.`);
     }
   } catch (err) { handleOcrError(err); }
   finally { CAP.catch.busy = false; }
@@ -1130,13 +1519,15 @@ function checkCompass(now) {
 function addAutoRecord(parsed) {
   const now = Date.now();
   const norm = s => String(s || '').toLowerCase().replace(/[^0-9a-z가-힣а-я]+/g, '');
-  const recent = state.records.find(r => r.source === 'auto' && norm(r.fish) === norm(parsed.name) && r.weightG === parsed.weightG && now - Date.parse(r.createdAt) < 15000);
+  const recent = state.records.find(r => r.source === 'auto' && norm(r.fish) === norm(parsed.name) && r.weightG === parsed.weightG && now - Date.parse(r.createdAt) < 10000);
   if (recent) return null;
   const h = state.hud;
+  const placeWb = waterbodyByName(state.settings.map);
   const rec = {
     fish: parsed.name, weightG: parsed.weightG, lengthCm: parsed.lengthCm,
     x: h.x, y: h.y, direction: h.direction, gameTime: h.clock, temp: h.temp, wind: h.wind, weather: h.weather,
-    map: state.settings.map || '', tackle: state.settings.tackle || '', memo: state.settings.memo || '',
+    map: placeWb ? placeWb.ko : (state.settings.map || ''), mapId: placeWb ? placeWb.id : '',
+    tackle: state.settings.tackle || '', memo: state.settings.memo || '',
     source: 'auto',
   };
   return addRecord(rec, true);
@@ -1154,11 +1545,11 @@ async function readNow() {
     applyHudParsed(hp, true);
     const comp = analyzeCompass(v, getRegion('compass'));
     if (comp) { state.hud.direction = Math.round(comp.heading) % 360; saveHud(); renderHud(); drawMap(); }
-    const cc = prepareOcrCanvas(v, getRegion('catch'), 'catch');
-    const cr = cc ? await OCR.recognize(cc, 1) : { text: '', confidence: 0 };
-    const cp = parseCatchText(cr.text);
+    const cout = await recognizeCatch(v, getRegion('catch'));
+    const cr = { text: cout.text, confidence: cout.confidence };
+    const cp = cout.parsed;
     state.lastOcr = {
-      kind: 'catch', text: cr.text, parsed: cp, confidence: cr.confidence, at: Date.now(),
+      kind: 'catch', text: cr.text, parsed: cp, confidence: cr.confidence, at: Date.now(), pass: cout.pass,
       hud: { coord: hp.coord, direction: state.hud.direction, clock: hp.clock, temp: hp.temp, wind: hp.wind, weather: hp.weather },
     };
     renderLastOcr();
@@ -1235,7 +1626,59 @@ const map = {
   wrap: null, canvas: null, ctx: null, CSSW: 0, CSSH: 0, dpr: 1, ro: null,
   view: { scale: 5, ox: 0, oy: 0 }, fitScale: 5, fitted: false,
   drag: null, hover: null,
+  images: new Map(), custom: null,
 };
+
+/* --- 수역(맵) 이름 · 좌표 범위 도우미 --- */
+function normPlace(s) {
+  return String(s || '').toLowerCase().replace(/\(.*?\)/g, ' ').replace(/[\s_]+/g, ' ').replace(/[·.,/]+/g, ' ').trim();
+}
+function waterbodyByName(name) {
+  const q = normPlace(name); if (!q) return null;
+  for (const m of RF4_MAPS) {
+    if (normPlace(m.ko) === q || normPlace(m.en) === q) return m;
+    if ((m.aliases || []).some(a => normPlace(a) === q)) return m;
+  }
+  return null;
+}
+function activeWaterbody() { return RF4_MAP_BY_ID.get(state.settings.mapId) || RF4_MAPS[0]; }
+function recordWaterbody(r) {
+  if (r.mapId && RF4_MAP_BY_ID.has(r.mapId)) return RF4_MAP_BY_ID.get(r.mapId);
+  return waterbodyByName(r.map);
+}
+function inWaterbodyBounds(x, y, wb) {
+  if (x == null || y == null || !wb) return false;
+  const b = wb.bounds;
+  return x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3];
+}
+// 기록이 현재 수역에 속하는지: 수역 이름이 같거나, 장소를 비워 두었으면 좌표가 이 수역 범위 안이면 표시
+function recordOnWaterbody(r, wb) {
+  if (!wb) return true;
+  const rw = recordWaterbody(r);
+  if (rw) return rw.id === wb.id;
+  if (!String(r.map || '').trim()) return inWaterbodyBounds(r.x, r.y, wb);
+  return false;
+}
+function loadWaterbodyImage(wb) {
+  if (!wb) return null;
+  let entry = map.images.get(wb.id);
+  if (entry) return entry;
+  const img = new Image();
+  entry = { img, loaded: false, failed: false };
+  map.images.set(wb.id, entry);
+  img.decoding = 'async';
+  img.onload = () => { entry.loaded = true; if (activeWaterbody().id === wb.id) drawMap(); };
+  img.onerror = () => { entry.failed = true; if (activeWaterbody().id === wb.id) drawMap(); };
+  img.src = wb.img;
+  return entry;
+}
+function currentWaterbodyImage(wb) {
+  if (!wb) return null;
+  if (map.custom && map.custom.mapId === wb.id && map.custom.img && map.custom.img.complete && map.custom.img.naturalWidth) return map.custom.img;
+  const entry = loadWaterbodyImage(wb);
+  if (entry && entry.loaded && entry.img.naturalWidth) return entry.img;
+  return null;
+}
 function worldToScreen(x, y) { const v = map.view; return { x: v.ox + x * v.scale, y: v.oy - y * v.scale }; }
 function resizeMapCanvas() {
   if (!map.wrap || !map.canvas) return;
@@ -1253,9 +1696,10 @@ function matchSearch(r, q) {
   return [r.fish, r.memo, r.map, r.tackle, r.weather, r.gameTime].some(v => String(v || '').toLowerCase().includes(q));
 }
 function getMapPoints() {
-  const f = state.filters, place = state.mapPlace || '';
+  const f = state.filters, place = state.mapPlace || '', wb = activeWaterbody();
   return state.records.filter(r =>
     r.x != null && r.y != null &&
+    recordOnWaterbody(r, wb) &&
     (!place || (r.map || '') === place) &&
     (!f.species || r.fish === f.species) &&
     (!f.weather || r.weather === f.weather) &&
@@ -1264,17 +1708,12 @@ function getMapPoints() {
 function fitMap() {
   if (!map.CSSW) return;
   const W = map.CSSW, H = map.CSSH;
-  const pts = getMapPoints();
-  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
-  const add = (x, y) => { minX = Math.min(minX, x); maxX = Math.max(maxX, x); minY = Math.min(minY, y); maxY = Math.max(maxY, y); };
-  for (const r of pts) add(r.x, r.y);
-  const h = state.hud;
-  if (h.x != null && h.y != null) add(h.x, h.y);
-  if (!pts.length && (h.x == null || h.y == null)) { minX = 0; maxX = 100; minY = 0; maxY = 100; }
-  let sx = maxX - minX, sy = maxY - minY;
-  if (sx < 10) { const c = (minX + maxX) / 2; minX = c - 5; maxX = c + 5; sx = 10; }
-  if (sy < 10) { const c = (minY + maxY) / 2; minY = c - 5; maxY = c + 5; sy = 10; }
-  const pad = 1.28;
+  const wb = activeWaterbody();
+  // 수역 지도는 그 수역의 좌표 범위(bounds) 전체가 보이도록 맞춘다
+  let minX = wb.bounds[0], minY = wb.bounds[1], maxX = wb.bounds[2], maxY = wb.bounds[3];
+  if (!(maxX > minX) || !(maxY > minY)) { minX = 0; maxX = 100; minY = 0; maxY = 100; }
+  const sx = Math.max(1, maxX - minX), sy = Math.max(1, maxY - minY);
+  const pad = 1.04;
   const scale = Math.max(0.001, Math.min(W / (sx * pad), H / (sy * pad)));
   map.view.scale = scale; map.fitScale = scale;
   map.view.ox = W / 2 - (minX + maxX) / 2 * scale;
@@ -1293,12 +1732,13 @@ function fmtAxis(v, step) {
   const dec = step < 1 ? Math.min(3, Math.max(0, Math.ceil(-Math.log10(step) - 1e-9))) : 0;
   return v.toFixed(dec).replace(/\.0+$/, '').replace(/(\.\d*?)0+$/, '$1');
 }
-function drawMapGrid(ctx, W, H, v) {
+function drawMapGrid(ctx, W, H, v, onImage) {
   const step = niceStep(76 / v.scale);
   ctx.save();
   ctx.lineWidth = 1;
-  ctx.strokeStyle = 'rgba(255,255,255,.06)';
-  ctx.fillStyle = 'rgba(150,176,184,.62)';
+  // 수역 지도 그림 위에서는 종이 지도 위에 어울리는 옅은 먹색, 그림이 없으면 밝은 회색
+  ctx.strokeStyle = onImage ? 'rgba(10,24,30,.20)' : 'rgba(255,255,255,.06)';
+  ctx.fillStyle = onImage ? 'rgba(8,20,26,.85)' : 'rgba(150,176,184,.62)';
   ctx.font = '10.5px ui-monospace, Consolas, monospace';
   const xMin = (0 - v.ox) / v.scale, xMax = (W - v.ox) / v.scale;
   const yMax = (v.oy - 0) / v.scale, yMin = (v.oy - H) / v.scale;
@@ -1364,6 +1804,31 @@ function drawCurrentPos(ctx, W, H) {
   ctx.fillStyle = '#ffe14d'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
   ctx.fillText(label, lx + 6, ly + 10.5);
 }
+function drawWaterbodyImage(ctx, wb, img, v) {
+  const b = wb.bounds;
+  const x = v.ox + b[0] * v.scale, y = v.oy - b[3] * v.scale;
+  const w = (b[2] - b[0]) * v.scale, h = (b[3] - b[1]) * v.scale;
+  ctx.save();
+  ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(img, x, y, w, h);
+  // 어두운 테마에 맞춰 옅게만 어둡게 (점이 잘 보이도록)
+  ctx.fillStyle = 'rgba(7,18,24,.10)';
+  ctx.fillRect(x, y, w, h);
+  ctx.restore();
+}
+function drawWaterbodyStatus(ctx, W, H, wb) {
+  const entry = map.images.get(wb.id);
+  ctx.save();
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.font = '600 13px "Noto Sans KR","Malgun Gothic",sans-serif';
+  const failed = !!(entry && entry.failed);
+  const msg = failed ? `지도 이미지를 불러오지 못했습니다 (${wb.img}) — maps 폴더를 확인해 주세요` : `${wb.ko} 지도 불러오는 중…`;
+  const tw = Math.min(W - 24, ctx.measureText(msg).width + 24);
+  ctx.fillStyle = 'rgba(7,17,22,.84)'; roundRect(ctx, (W - tw) / 2, H / 2 - 17, tw, 34, 9); ctx.fill();
+  ctx.fillStyle = failed ? '#ff8078' : '#cfe0e1';
+  ctx.fillText(msg, W / 2, H / 2);
+  ctx.restore();
+}
 function drawMap() {
   const ctx = map.ctx; if (!ctx || !map.CSSW) return;
   const W = map.CSSW, H = map.CSSH; const v = map.view;
@@ -1371,7 +1836,10 @@ function drawMap() {
   const bg = ctx.createLinearGradient(0, 0, 0, H);
   bg.addColorStop(0, '#0c212b'); bg.addColorStop(1, '#08151a');
   ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
-  drawMapGrid(ctx, W, H, v);
+  const wb = activeWaterbody();
+  const img = wb ? currentWaterbodyImage(wb) : null;
+  if (img && wb) drawWaterbodyImage(ctx, wb, img, v);
+  drawMapGrid(ctx, W, H, v, !!img);
 
   const pts = getMapPoints();
   const sorted = pts.slice().sort((a, b) => (b.weightG || 0) - (a.weightG || 0));
@@ -1380,11 +1848,14 @@ function drawMap() {
     const p = worldToScreen(r.x, r.y);
     if (p.x < -20 || p.y < -20 || p.x > W + 20 || p.y > H + 20) continue;
     const rad = weightRadius(r.weightG);
-    ctx.beginPath(); ctx.arc(p.x, p.y, rad, 0, Math.PI * 2);
-    ctx.fillStyle = speciesColor(r.fish); ctx.globalAlpha = r.id === state.selectedId ? 1 : .88; ctx.fill(); ctx.globalAlpha = 1;
+    if (img) { ctx.shadowColor = 'rgba(0,0,0,.4)'; ctx.shadowBlur = 3; }
+    ctx.beginPath(); ctx.arc(p.x, p.y, rad + (img ? 0.8 : 0), 0, Math.PI * 2);
+    ctx.fillStyle = speciesColor(r.fish); ctx.globalAlpha = r.id === state.selectedId ? 1 : .9; ctx.fill(); ctx.globalAlpha = 1;
+    ctx.shadowColor = 'transparent'; ctx.shadowBlur = 0;
     if (r.id === state.selectedId || r.id === hoverId) { ctx.lineWidth = 2; ctx.strokeStyle = r.id === state.selectedId ? '#ffffff' : 'rgba(255,255,255,.6)'; ctx.stroke(); }
     else { ctx.lineWidth = 1; ctx.strokeStyle = 'rgba(5,12,16,.78)'; ctx.stroke(); }
   }
+  if (wb && !img) drawWaterbodyStatus(ctx, W, H, wb);
   drawCurrentPos(ctx, W, H);
   drawNorthMark(ctx);
   const hasPos = state.hud.x != null && state.hud.y != null;
@@ -1471,6 +1942,94 @@ function setupMap() {
   els.mapZoomOut.addEventListener('click', () => zoomMapAt(1 / 1.4, map.CSSW / 2, map.CSSH / 2));
   els.mapFit.addEventListener('click', () => fitMap());
 }
+
+/* --- 수역 선택 · 표시줄 · 사용자 지도 이미지 --- */
+function updateMapHeader() {
+  const wb = activeWaterbody(); if (!wb) return;
+  const b = wb.bounds;
+  const custom = !!(map.custom && map.custom.mapId === wb.id);
+  if (els.mapBounds) els.mapBounds.textContent = `좌표 X ${b[0]}~${b[2]} · Y ${b[1]}~${b[3]}`;
+  if (els.mapBadge) {
+    const sub = `Lv.${wb.level} · X ${b[0]}~${b[2]} · Y ${b[1]}~${b[3]}` + (custom ? ` · 사용자 지도: ${map.custom.name}` : '');
+    els.mapBadge.innerHTML = `<b>${esc(wb.ko)}</b><span>${esc(sub)}</span>`;
+    els.mapBadge.title = `${wb.ko} (${wb.en}) · ${sub}`;
+  }
+  if (els.mapCustomClear) els.mapCustomClear.hidden = !custom;
+  if (els.mapCustomBtn) els.mapCustomBtn.textContent = custom ? '🖼 지도 교체' : '🖼 내 지도 이미지';
+  if (els.mapWaterbody && els.mapWaterbody.value !== wb.id) els.mapWaterbody.value = wb.id;
+  els.mapWaterbody && Array.from(els.mapWaterbody.options).forEach(o => { o.textContent = (RF4_MAP_BY_ID.get(o.value) || {}).ko || o.textContent; });
+}
+function updateMapHint() {
+  const hint = els.mapHint; if (!hint) return;
+  const v = (els.rfMap.value || '').trim();
+  if (!v) {
+    hint.innerHTML = `<span class="hint-dim">수역 이름을 고르면 위 지도가 그 수역으로 바뀝니다 (RF4 수역 18곳 · 직접 입력한 장소도 그대로 저장됩니다)</span>`;
+    return;
+  }
+  const wb = waterbodyByName(v);
+  if (wb) hint.innerHTML = `<span class="hint-ok">✓ 수역 지도: ${esc(wb.ko)}</span> <span class="hint-dim">(좌표 X ${wb.bounds[0]}~${wb.bounds[2]} · Y ${wb.bounds[1]}~${wb.bounds[3]} — 위 지도에 이 수역이 표시됩니다)</span>`;
+  else hint.innerHTML = `<span class="hint-dim">RF4 수역 이름이 아니면 ‘${esc(activeWaterbody().ko)}’ 지도에는 표시되지 않아요 (기록은 그대로 저장됩니다)</span>`;
+}
+function setWaterbody(id, opts) {
+  opts = opts || {};
+  const wb = RF4_MAP_BY_ID.get(id) || RF4_MAPS[0];
+  const changed = state.settings.mapId !== wb.id;
+  state.settings.mapId = wb.id;
+  if (!opts.keepPlace && !state.editingId) state.settings.map = wb.ko;
+  saveSettings();
+  if (els.mapWaterbody && els.mapWaterbody.value !== wb.id) els.mapWaterbody.value = wb.id;
+  if (!opts.keepPlace && !state.editingId) { if (els.rfMap) els.rfMap.value = wb.ko; updateMapHint(); }
+  loadWaterbodyImage(wb);
+  updateMapHeader();
+  if (changed || opts.force) {
+    state.mapPlace = '';
+    populateFilterOptions();
+    renderLegend();
+    fitMap();
+  } else {
+    drawMap();
+  }
+}
+function applyCustomMap(dataUrl, name, mapId) {
+  return new Promise(resolve => {
+    if (!dataUrl || !RF4_MAP_BY_ID.has(mapId)) return resolve(false);
+    const img = new Image();
+    img.onload = () => { map.custom = { img, name: name || '내 지도', mapId, dataUrl }; updateMapHeader(); drawMap(); resolve(true); };
+    img.onerror = () => resolve(false);
+    img.src = dataUrl;
+  });
+}
+async function loadCustomMapFile(file) {
+  if (!file || !/^image\//.test(file.type || '')) { toast('이미지 파일(PNG · JPG · WebP 등)을 골라 주세요.', 'warn'); return; }
+  if (file.size > 12 * 1024 * 1024) { toast('이미지가 너무 큽니다. 12MB 이하 파일을 골라 주세요.', 'warn'); return; }
+  let dataUrl = '';
+  try {
+    dataUrl = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result || '')); r.onerror = () => rej(new Error('파일을 읽지 못했습니다.')); r.readAsDataURL(file); });
+  } catch (e) { toast('파일을 읽지 못했습니다.', 'err'); return; }
+  if (!dataUrl) return;
+  const wb = activeWaterbody();
+  const ok = await applyCustomMap(dataUrl, file.name, wb.id);
+  if (!ok) { toast('이미지를 열지 못했습니다. 다른 파일을 골라 주세요.', 'err'); return; }
+  let saved = true;
+  try {
+    if (dataUrl.length > 2800000) throw new Error('too big');
+    localStorage.setItem(LS.customMap, JSON.stringify({ mapId: wb.id, name: file.name, dataUrl }));
+  } catch (e) { saved = false; }
+  toast(`‘${file.name}’ 지도를 ${wb.ko} 배경으로 불러왔습니다 (좌표 X ${wb.bounds[0]}~${wb.bounds[2]} · Y ${wb.bounds[1]}~${wb.bounds[3]}).` + (saved ? '' : ' 용량이 커서 이번 세션에만 표시됩니다.'), 'ok', 4500);
+}
+function clearCustomMap() {
+  map.custom = null;
+  try { localStorage.removeItem(LS.customMap); } catch (e) {}
+  updateMapHeader(); drawMap();
+  toast('기본 수역 지도로 되돌렸습니다.', 'ok');
+}
+function loadStoredCustomMap() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(LS.customMap) || 'null');
+    if (!raw || !raw.dataUrl || !RF4_MAP_BY_ID.has(raw.mapId)) return;
+    applyCustomMap(raw.dataUrl, raw.name, raw.mapId);
+  } catch (e) {}
+}
 function renderLegend() {
   const pts = getMapPoints();
   const counts = new Map();
@@ -1493,7 +2052,7 @@ function addRecord(rec, quiet) {
     x: numOrNull(rec.x), y: numOrNull(rec.y),
     direction: rec.direction != null ? normDir(rec.direction) : null,
     gameTime: rec.gameTime || null, temp: numOrNull(rec.temp), wind: numOrNull(rec.wind),
-    weather: rec.weather || null, map: rec.map || '', tackle: rec.tackle || '', memo: rec.memo || '',
+    weather: rec.weather || null, map: rec.map || '', mapId: rec.mapId || '', tackle: rec.tackle || '', memo: rec.memo || '',
     source: rec.source || 'manual', editedAt: null,
   };
   state.records.unshift(full);
@@ -1567,9 +2126,14 @@ function populateFilterOptions() {
   state.filters.species = setOptions(els.fSpecies, '모든 어종', species, state.filters.species);
   const spots = [...new Set(state.records.map(coordKey).filter(Boolean))].sort(compareSpotKeys);
   state.filters.spot = setOptions(els.fSpot, '모든 스팟', spots, state.filters.spot);
-  const places = [...new Set(state.records.map(r => r.map).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ko'));
-  state.mapPlace = setOptions(els.mapFilter, '모든 장소', places, state.mapPlace);
-  els.mapList.innerHTML = places.map(p => `<option value="${esc(p)}"></option>`).join('');
+  // 수역 지도 필터: 지금 고른 수역에 속한 기록들의 장소만 보여 준다
+  const wb = activeWaterbody();
+  const onMap = state.records.filter(r => recordOnWaterbody(r, wb));
+  const places = [...new Set(onMap.map(r => r.map).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ko'));
+  state.mapPlace = setOptions(els.mapFilter, '이 수역의 모든 장소', places, state.mapPlace);
+  // 장소 입력 추천: RF4 수역 18곳 + 기록에 쓴 사용자 지정 장소
+  const extra = [...new Set(state.records.map(r => r.map).filter(Boolean))].filter(p => !waterbodyByName(p)).sort((a, b) => a.localeCompare(b, 'ko'));
+  els.mapList.innerHTML = [...RF4_MAPS.map(m => m.ko), ...extra].map(p => `<option value="${esc(p)}"></option>`).join('');
 }
 function getFilteredRecords() {
   const f = state.filters;
@@ -1633,6 +2197,12 @@ function renderTable() {
 }
 function selectRecord(id, scroll) {
   state.selectedId = id;
+  // 다른 수역의 기록을 고르면 그 수역 지도로 바꿔서 보여 준다
+  const rec = state.records.find(x => x.id === id);
+  if (rec) {
+    const rw = recordWaterbody(rec);
+    if (rw && rw.id !== state.settings.mapId) setWaterbody(rw.id, { keepPlace: state.editingId === id });
+  }
   document.querySelectorAll('#recordsBody tr').forEach(tr => tr.classList.toggle('selected', tr.dataset.id === id));
   if (scroll) {
     try {
@@ -1701,6 +2271,10 @@ function renderStats() {
 function focusSpot(key) {
   const [x, y] = key.split(':').map(Number);
   if (!Number.isFinite(x) || !Number.isFinite(y) || !map.CSSW) return;
+  // 다른 수역의 스팟을 누르면 그 수역 지도로 먼저 바꾼다
+  const rec = state.records.find(r => coordKey(r) === key);
+  const rw = rec && recordWaterbody(rec);
+  if (rw && rw.id !== state.settings.mapId) setWaterbody(rw.id, { keepPlace: true });
   map.view.scale = Math.max(map.view.scale, (map.fitScale || 1) * 2.2);
   map.view.ox = map.CSSW / 2 - x * map.view.scale;
   map.view.oy = map.CSSH / 2 + y * map.view.scale;
@@ -1768,14 +2342,14 @@ async function importJsonFile(file) {
 function loadDemoRecords() {
   const now = Date.now();
   const base = [
-    { minAgo: 18, fish: '비늘 잉어', weightG: 2450, lengthCm: 58, x: 78, y: 112, direction: 135, gameTime: '06:40', temp: 5.4, wind: 3.2, weather: '맑음', map: '모스크바 강', tackle: '바텀', memo: '옥수수 미끼 · 수초 끝자리' },
-    { minAgo: 42, fish: '붕어', weightG: 420, lengthCm: 24, x: 80, y: 110, direction: 168, gameTime: '06:52', temp: 5.8, wind: 2.6, weather: '맑음', map: '모스크바 강', tackle: '바텀', memo: '옥수수 미끼' },
-    { minAgo: 71, fish: '무지개 송어', weightG: 1360, lengthCm: 44, x: 77, y: 115, direction: 210, gameTime: '07:05', temp: 6.1, wind: 4.1, weather: '흐림', map: '모스크바 강', tackle: '스피닝', memo: '스푼 12g · 흐린 날 활발' },
-    { minAgo: 118, fish: '비늘 잉어', weightG: 5120, lengthCm: 74, x: 78, y: 112, direction: 120, gameTime: '05:58', temp: 4.9, wind: 1.8, weather: '안개', map: '모스크바 강', tackle: '바텀', memo: '아침 안개 · 대물' },
-    { minAgo: 152, fish: '대서양 고등어', weightG: 980, lengthCm: 38, x: 84, y: 108, direction: 90, gameTime: '05:40', temp: 4.6, wind: 2.2, weather: '안개', map: '모스크바 강', tackle: '스피닝', memo: '미노우 8cm' },
-    { minAgo: 191, fish: '대서양 대구', weightG: 3280, lengthCm: 62, x: 84, y: 108, direction: 95, gameTime: '05:22', temp: 4.2, wind: 5.4, weather: '비', map: '모스크바 강', tackle: '바텀', memo: '깊은 구덩이 · 웜' },
-    { minAgo: 246, fish: '붕어', weightG: 610, lengthCm: 27, x: 72, y: 118, direction: 240, gameTime: '05:05', temp: 4.0, wind: 3.0, weather: '흐림', map: '모스크바 강', tackle: '텔레스코픽', memo: '떡밥' },
-    { minAgo: 303, fish: '비늘 잉어', weightG: 1980, lengthCm: 52, x: 72, y: 118, direction: 255, gameTime: '04:48', temp: 3.8, wind: 2.8, weather: '구름 조금', map: '모스크바 강', tackle: '바텀', memo: '' },
+    { minAgo: 18, fish: '비늘 잉어', weightG: 2450, lengthCm: 58, x: 78, y: 78, direction: 135, gameTime: '06:40', temp: 5.4, wind: 3.2, weather: '맑음', map: '모기 호수', tackle: '바텀', memo: '옥수수 미끼 · 수초 끝자리' },
+    { minAgo: 42, fish: '붕어', weightG: 420, lengthCm: 24, x: 80, y: 76, direction: 168, gameTime: '06:52', temp: 5.8, wind: 2.6, weather: '맑음', map: '모기 호수', tackle: '바텀', memo: '옥수수 미끼' },
+    { minAgo: 71, fish: '무지개 송어', weightG: 1360, lengthCm: 44, x: 75, y: 86, direction: 210, gameTime: '07:05', temp: 6.1, wind: 4.1, weather: '흐림', map: '모기 호수', tackle: '스피닝', memo: '스푼 12g · 흐린 날 활발' },
+    { minAgo: 118, fish: '비늘 잉어', weightG: 5120, lengthCm: 74, x: 78, y: 78, direction: 120, gameTime: '05:58', temp: 4.9, wind: 1.8, weather: '안개', map: '모기 호수', tackle: '바텀', memo: '아침 안개 · 대물' },
+    { minAgo: 152, fish: '대서양 고등어', weightG: 980, lengthCm: 38, x: 82, y: 58, direction: 90, gameTime: '05:40', temp: 4.6, wind: 2.2, weather: '안개', map: '모기 호수', tackle: '스피닝', memo: '미노우 8cm' },
+    { minAgo: 191, fish: '대서양 대구', weightG: 3280, lengthCm: 62, x: 82, y: 58, direction: 95, gameTime: '05:22', temp: 4.2, wind: 5.4, weather: '비', map: '모기 호수', tackle: '바텀', memo: '깊은 구덩이 · 웜' },
+    { minAgo: 246, fish: '붕어', weightG: 610, lengthCm: 27, x: 70, y: 83, direction: 240, gameTime: '05:05', temp: 4.0, wind: 3.0, weather: '흐림', map: '모기 호수', tackle: '텔레스코픽', memo: '떡밥' },
+    { minAgo: 303, fish: '비늘 잉어', weightG: 1980, lengthCm: 52, x: 70, y: 83, direction: 255, gameTime: '04:48', temp: 3.8, wind: 2.8, weather: '구름 조금', map: '모기 호수', tackle: '바텀', memo: '' },
   ];
   for (const b of base) {
     const d = new Date(now - b.minAgo * 60000);
@@ -1783,8 +2357,9 @@ function loadDemoRecords() {
     if (rec) state.records.push(rec);
   }
   state.records.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
-  state.hud = { x: 78, y: 112, direction: 135, clock: '06:40', temp: 5.4, wind: 3.2, weather: '맑음', readAt: Date.now(), dirSource: 'manual' };
+  state.hud = { x: 78, y: 78, direction: 135, clock: '06:40', temp: 5.4, wind: 3.2, weather: '맑음', readAt: Date.now(), dirSource: 'manual' };
   saveHud(); saveRecords();
+  setWaterbody('level_001_lake', { force: true, keepPlace: false });
   renderHud(); refreshAfterDataChange(); fitMap();
   toast('예시 기록 8건을 넣었습니다. 필요 없으면 ‘전체 삭제’로 지우세요.', 'ok');
 }
@@ -1796,6 +2371,7 @@ function setFormDefaults() {
   els.rfMap.value = state.settings.map || '';
   els.rfTackle.value = state.settings.tackle || '';
   els.rfMemo.value = state.settings.memo || '';
+  updateMapHint();
 }
 function clearMeasureFields() {
   ['rfFish', 'rfWeight', 'rfLength', 'rfX', 'rfY', 'rfDir', 'rfTime', 'rfTemp', 'rfWind'].forEach(id => { els[id].value = ''; });
@@ -1826,7 +2402,7 @@ function startEdit(id) {
   els.rfTime.value = r.gameTime || ''; els.rfTemp.value = r.temp != null ? r.temp : ''; els.rfWind.value = r.wind != null ? r.wind : '';
   els.rfWeather.value = WEATHERS.includes(r.weather) ? r.weather : '';
   els.rfMap.value = r.map || ''; els.rfTackle.value = r.tackle || ''; els.rfMemo.value = r.memo || '';
-  updateFishHint();
+  updateFishHint(); updateMapHint();
   selectRecord(id, true);
   try { document.querySelector('.form-card').scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (e) {}
   try { els.rfFish.focus({ preventScroll: true }); } catch (e) {}
@@ -1851,6 +2427,10 @@ function onSubmitRecord(e) {
   const wVal = NUM(wRaw);
   if (wVal == null || wVal <= 0) { toast('무게를 0보다 크게 입력해 주세요.', 'warn'); els.rfWeight.focus(); return; }
   const weightG = Math.round(wVal * (els.rfWeightUnit.value === 'kg' ? 1000 : 1));
+  let mapInput = els.rfMap.value.trim();
+  const placeWb = waterbodyByName(mapInput);
+  if (placeWb) mapInput = placeWb.ko; // 별칭·영문으로 적어도 수역 이름으로 통일
+  if (placeWb && placeWb.id !== state.settings.mapId) setWaterbody(placeWb.id, { keepPlace: true });
   const rec = {
     fish,
     weightG,
@@ -1861,7 +2441,7 @@ function onSubmitRecord(e) {
     temp: numOrNull(els.rfTemp.value, v => Math.abs(v) <= 60),
     wind: numOrNull(els.rfWind.value, v => v >= 0 && v <= 50),
     weather: els.rfWeather.value || null,
-    map: els.rfMap.value.trim(), tackle: els.rfTackle.value, memo: els.rfMemo.value.trim(),
+    map: mapInput, mapId: placeWb ? placeWb.id : '', tackle: els.rfTackle.value, memo: els.rfMemo.value.trim(),
   };
   if (state.editingId) {
     updateRecord(state.editingId, rec);
@@ -2149,10 +2729,21 @@ async function runCalibOcrTest() {
   els.calibResult.innerHTML = '<span class="muted">글자를 읽는 중…</span>';
   const out = [];
   try {
-    const c1 = prepareOcrCanvas(src, CAL.regions.catch, 'catch');
-    const r1 = c1 ? await OCR.recognize(c1, 0) : { text: '', confidence: 0 };
-    const p1 = parseCatchText(r1.text);
-    out.push(resBlock('catch', '조과 팝업', `어종 ${p1.name || '?'} · 무게 ${p1.weightG != null ? fmtW(p1.weightG) : '?'} · 길이 ${p1.lengthCm != null ? p1.lengthCm + ' cm' : '?'}`, r1.text, r1.confidence));
+    const c1out = await recognizeCatch(src, CAL.regions.catch);
+    const p1 = c1out.parsed;
+    const raw1 = c1out.passes.length ? c1out.passes.map(p => `[${p.label}] ${p.text}`).join('\n---\n') : (c1out.text || '');
+    out.push(resBlock('catch', '조과 팝업', `어종 ${p1.name || '?'} · 무게 ${p1.weightG != null ? fmtW(p1.weightG) : '?'} · 길이 ${p1.lengthCm != null ? p1.lengthCm + ' cm' : '?'}`, raw1, c1out.confidence));
+    // 진단: 무엇이 감지됐고 무엇을 못 읽었는지 한눈에 보이게
+    const diag = [];
+    if (!p1.name) diag.push('어종을 찾지 못했습니다 — 상자 안에 물고기 이름(가운데 위 흰 글씨)이 들어오게 상자를 맞춰 보세요.');
+    if (p1.weightG == null) diag.push('무게를 읽지 못했습니다 — 무게 배지(예: 159 g)가 상자 안에 들어오는지 확인해 보세요.');
+    if (p1.lengthCm == null) diag.push('길이를 읽지 못했습니다 — 길이 배지(예: 19 cm)가 상자 안에 함께 들어오는지 확인해 보세요.');
+    const passNote = c1out.passes.length ? c1out.passes.map(p => `${p.label}(${catchParsedScore(p.parsed)}점)`).join(' · ') : '읽은 글자 없음';
+    out.push(`<div class="res-block"><h4><i style="background:${REGION_META.catch.color}"></i>조과 인식 진단</h4>`
+      + `<div class="res-parsed">아래쪽 보관/풀어 버튼(조과 창 자동 감지): <b>${c1out.popup ? '감지됨 ✓' : '감지 안 됨'}</b> · 무게·길이 배지 <b>${c1out.chips}개</b> · 사용한 판독: <b>${esc(c1out.pass || '없음')}</b></div>`
+      + `<div class="res-parsed" style="font-weight:400">시도: ${esc(passNote)}</div>`
+      + (diag.length ? diag.map(d => `<div style="color:var(--amber-2)">⚠ ${esc(d)}</div>`).join('') : '<div class="hint-ok">✓ 어종·무게·길이를 모두 읽었습니다.</div>')
+      + '</div>');
 
     const r2 = await ocrHudCanvas(prepareOcrCanvas(src, CAL.regions.hudTop, 'hud'));
     const p2 = parseHud(r2.text, '');
@@ -2280,14 +2871,14 @@ function drawMockScene(g, W, H, t, fish, hud) {
     g.fillText(`${fish.weight}  ·  ${fish.length}`, W / 2, H * 0.126);
     g.shadowColor = 'transparent'; g.shadowBlur = 0; g.shadowOffsetY = 0;
     g.font = `600 ${Math.round(30 * s)}px "Noto Sans CJK KR","Noto Sans KR","Malgun Gothic",sans-serif`;
-    const btnY = H * 0.865;
+    // 실제 RF4 조과 창처럼 아래쪽 가운데에 흰 테두리 사각 버튼 두 개 (보관하기 · 풀어주기)
+    const btnY = H * 0.865, btnW = 230 * s, btnH = 62 * s;
     const drawBtn = (label, bx) => {
-      const tw = g.measureText(label).width + 70 * s;
-      g.fillStyle = 'rgba(12,22,27,.82)'; roundRect(g, bx - tw / 2, btnY, tw, 62 * s, 12 * s); g.fill();
-      g.strokeStyle = 'rgba(235,242,240,.55)'; g.lineWidth = 2 * s; roundRect(g, bx - tw / 2, btnY, tw, 62 * s, 12 * s); g.stroke();
-      g.fillStyle = '#eef4f1'; g.textBaseline = 'middle'; g.fillText(label, bx, btnY + 32 * s);
+      g.fillStyle = 'rgba(12,22,27,.82)'; roundRect(g, bx - btnW / 2, btnY, btnW, btnH, 2 * s); g.fill();
+      g.strokeStyle = '#e8efed'; g.lineWidth = 2.5 * s; roundRect(g, bx - btnW / 2, btnY, btnW, btnH, 2 * s); g.stroke();
+      g.fillStyle = '#eef4f1'; g.textBaseline = 'middle'; g.fillText(label, bx, btnY + btnH / 2);
     };
-    drawBtn('보관', W / 2 - 120 * s); drawBtn('풀어주기', W / 2 + 120 * s);
+    drawBtn('보관하기', W / 2 - 122 * s); drawBtn('풀어주기', W / 2 + 122 * s);
     g.restore();
   }
 }
@@ -2313,6 +2904,7 @@ function createDemoStream() {
    17) 이벤트 연결 · 초기화
    -------------------------------------------------------------------------- */
 function fillSelects() {
+  if (els.mapWaterbody) els.mapWaterbody.innerHTML = RF4_MAPS.map(m => `<option value="${esc(m.id)}">${esc(m.ko)}</option>`).join('');
   const opts = '<option value="">선택 안 함</option>' + WEATHERS.map(w => `<option value="${w}">${w}</option>`).join('');
   els.rfWeather.innerHTML = opts;
   els.hudWeather.innerHTML = opts;
@@ -2376,7 +2968,15 @@ function bindEvents() {
   els.shareVideo.addEventListener('resize', () => { if (CAP.active) renderCaptureStats(); });
   els.shareVideo.addEventListener('loadedmetadata', () => { if (CAP.active) { renderCaptureStats(); } });
 
-  // 지도 필터
+  // 지도(수역) 선택 · 사용자 지도 · 장소 필터
+  els.mapWaterbody.addEventListener('change', () => setWaterbody(els.mapWaterbody.value));
+  els.mapCustomBtn.addEventListener('click', () => els.mapCustomFile.click());
+  els.mapCustomFile.addEventListener('change', () => {
+    const f = els.mapCustomFile.files && els.mapCustomFile.files[0];
+    els.mapCustomFile.value = '';
+    if (f) loadCustomMapFile(f);
+  });
+  els.mapCustomClear.addEventListener('click', clearCustomMap);
   els.mapFilter.addEventListener('change', () => { state.mapPlace = els.mapFilter.value; renderLegend(); drawMap(); });
 
   // 기록 필터
@@ -2439,7 +3039,14 @@ function bindEvents() {
       else { clearMeasureFields(); setFormDefaults(); }
     }, 0);
   });
-  els.rfMap.addEventListener('input', () => { if (!state.editingId) { state.settings.map = els.rfMap.value.trim(); saveSettingsSoon(); } });
+  els.rfMap.addEventListener('input', () => {
+    if (!state.editingId) { state.settings.map = els.rfMap.value.trim(); saveSettingsSoon(); }
+    updateMapHint();
+    // 수역 이름을 직접 입력해도 위 지도가 그 수역으로 바뀐다
+    const wb = waterbodyByName(els.rfMap.value);
+    if (wb && wb.id !== state.settings.mapId) setWaterbody(wb.id, { keepPlace: true });
+  });
+  els.rfMap.addEventListener('change', updateMapHint);
   els.rfTackle.addEventListener('change', () => { if (!state.editingId) { state.settings.tackle = els.rfTackle.value; saveSettings(); } });
   els.rfMemo.addEventListener('input', () => { if (!state.editingId) { state.settings.memo = els.rfMemo.value; saveSettingsSoon(); } });
   els.rfFish.addEventListener('input', updateFishHint);
@@ -2474,7 +3081,8 @@ function init() {
   setupMap();
   renderHud();
   refreshAfterDataChange();
-  fitMap();
+  setWaterbody(state.settings.mapId, { force: true, keepPlace: true });
+  loadStoredCustomMap();
   updateOcrPill();
   renderCaptureStats();
   updateShareUI();
