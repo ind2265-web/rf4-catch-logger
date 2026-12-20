@@ -1,5 +1,5 @@
 /* ==========================================================================
-   RF4 조과 스냅 메모장 — 앱 로직 (v2.0.0)
+   RF4 조과 스냅 메모장 — 앱 로직 (v2.0.1)
 
    · OCR( Tesseract.js ) 완전 제거 — 인터넷/CDN 다운로드 없음, 준비 시간 0초
    · 조과 창이 뜨는 순간(또는 F12 스샷이 저장되는 순간) 화면에서 조과 부분만
@@ -13,7 +13,7 @@
 /* --------------------------------------------------------------------------
    1) 상수
    -------------------------------------------------------------------------- */
-const APP_VERSION = '2.0.0';
+const APP_VERSION = '2.0.1';
 const LS = {
   records: 'rf4catchlog.clips.v2',     // 스냅 목록(인덱스 JSON)
   clipPrefix: 'rf4clip.v2.',           // 스냅 이미지 데이터URL (키 하나에 스냅 하나)
@@ -434,9 +434,35 @@ function saveClipIndex() {
    -------------------------------------------------------------------------- */
 function getSourceSize(source) {
   if (!source) return null;
+  if (source.__fv) return (source.W && source.H) ? { w: source.W, h: source.H } : null;
   const w = source.videoWidth || source.naturalWidth || source.width;
   const h = source.videoHeight || source.naturalHeight || source.height;
   return (w && h) ? { w, h } : null;
+}
+/* 화면의 일부 띠(band)만 미리 복사해 둔 '한 프레임' 뷰.
+   4K <video>는 한 번 읽을 때마다 GPU→CPU 복사로 수백 ms가 걸린다. 감지·배지 찾기·크롭이
+   모두 이 뷰(메모리 캔버스) 위에서 돌아가므로 영상 재읽기 0회 + 항상 같은 프레임이 보장된다.
+   band = { canvas, x0, y0, x1, y1, s } — 원본 픽셀영역 [x0,x1)×[y0,y1)을 배율 s로 담은 캔버스 */
+function makeFrameView(W, H, bands) {
+  return { __fv: true, W, H, bands: (bands || []).filter(b => b && b.canvas) };
+}
+/* source(영상·이미지·프레임뷰)의 픽셀 영역을 대상 캔버스로 복사한다. */
+function drawSourceRegion(g, source, sx, sy, sw, sh, dx, dy, dw, dh) {
+  if (source && source.__fv) {
+    for (const b of source.bands) {
+      const ix0 = Math.max(sx, b.x0), iy0 = Math.max(sy, b.y0);
+      const ix1 = Math.min(sx + sw, b.x1), iy1 = Math.min(sy + sh, b.y1);
+      if (ix1 - ix0 < 1 || iy1 - iy0 < 1) continue;
+      const s = b.s || 1, fx = dw / sw, fy = dh / sh;
+      g.drawImage(b.canvas,
+        (ix0 - b.x0) * s, (iy0 - b.y0) * s, (ix1 - ix0) * s, (iy1 - iy0) * s,
+        dx + (ix0 - sx) * fx, dy + (iy0 - sy) * fy, (ix1 - ix0) * fx, (iy1 - iy0) * fy);
+      return true;
+    }
+    return false;
+  }
+  g.drawImage(source, sx, sy, sw, sh, dx, dy, dw, dh);
+  return true;
 }
 function regionPixelRect(region, W, H) {
   const x0 = clamp(Math.round(region.x0 * W), 0, Math.max(0, W - 2));
@@ -457,7 +483,7 @@ function regionSignature(region, sigW, source) {
   const dw = sigW || 56, dh = Math.max(4, Math.round(sh / sw * dw));
   sigCanvas.width = dw; sigCanvas.height = dh;
   sigCtx.imageSmoothingEnabled = true; sigCtx.imageSmoothingQuality = 'medium';
-  try { sigCtx.drawImage(src, sx, sy, sw, sh, 0, 0, dw, dh); } catch (e) { return null; }
+  try { if (!drawSourceRegion(sigCtx, src, sx, sy, sw, sh, 0, 0, dw, dh)) return null; } catch (e) { return null; }
   const d = sigCtx.getImageData(0, 0, dw, dh).data;
   const out = new Uint8Array(dw * dh);
   for (let i = 0, p = 0; i < d.length; i += 4, p++) out[p] = (d[i] * 0.299 + d[i + 1] * 0.587 + d[i + 2] * 0.114) | 0;
@@ -475,34 +501,80 @@ function catchButtonRegion(W, H) {
   const halfW = Math.min(0.48, 0.45 * H / W);
   return { x0: 0.5 - halfW, y0: 0.83, x1: 0.5 + halfW, y1: 0.96 };
 }
-function detectCatchPopup(source) {
-  const size = getSourceSize(source); if (!size) return false;
-  const W = size.w, H = size.h;
-  const { sx, sy, sw, sh } = regionPixelRect(catchButtonRegion(W, H), W, H);
-  if (sw < 60 || sh < 30) return false;
-  const c = document.createElement('canvas'); c.width = sw; c.height = sh;
-  const g = c.getContext('2d', { willReadFrequently: true });
-  try { g.drawImage(source, sx, sy, sw, sh, 0, 0, sw, sh); } catch (e) { return false; }
-  const d = g.getImageData(0, 0, sw, sh).data;
-  try { c.width = 0; c.height = 0; } catch (e) {}
-  const wm = new Uint8Array(sw * sh);
-  for (let k = 0, i = 0; k < sw * sh; k++, i += 4) {
-    const mn = Math.min(d[i], d[i + 1], d[i + 2]), mx = Math.max(d[i], d[i + 1], d[i + 2]);
+/* 조과 내용(이름 글씨 + 무게·길이 배지 + 색깔 배지)이 있는 위쪽 띠 — 지문(signature)과
+   한 프레임 뷰의 '위쪽 띠'가 모두 이 범위를 쓴다. */
+function catchSignature(source) {
+  const size = getSourceSize(source); if (!size) return null;
+  const halfW = Math.min(0.48, 0.45 * size.h / size.w);
+  return regionSignature({ x0: 0.5 - halfW, y0: 0.01, x1: 0.5 + halfW, y1: 0.31 }, 48, source);
+}
+/* 버튼 영역만 작게 떠 두는 재사용 캔버스 (틱당 영상 읽기 1번) */
+const catchProbe = { canvas: null, ctx: null };
+const catchTop = { canvas: null, ctx: null };
+function grabButtonProbe(v, W, H) {
+  const reg = regionPixelRect(catchButtonRegion(W, H), W, H);
+  if (reg.sw < 60 || reg.sh < 30) return null;
+  const scale = reg.sw > 1200 ? 0.5 : 1; // 4K 버튼 영역(≈1944px)은 절반(≈972px)으로 — 읽기량 1/4
+  const cw = Math.max(2, Math.round(reg.sw * scale)), ch = Math.max(2, Math.round(reg.sh * scale));
+  if (!catchProbe.canvas) { catchProbe.canvas = document.createElement('canvas'); catchProbe.ctx = catchProbe.canvas.getContext('2d', { willReadFrequently: true }); }
+  const c = catchProbe.canvas;
+  if (c.width !== cw || c.height !== ch) { c.width = cw; c.height = ch; }
+  const g = catchProbe.ctx;
+  g.imageSmoothingEnabled = scale !== 1; g.imageSmoothingQuality = 'medium';
+  try { g.drawImage(v, reg.sx, reg.sy, reg.sw, reg.sh, 0, 0, cw, ch); } catch (e) { return null; }
+  return { canvas: c, x0: reg.sx, y0: reg.sy, x1: reg.sx + reg.sw, y1: reg.sy + reg.sh, s: cw / reg.sw, W, H };
+}
+function grabTopBand(v, W, H) {
+  const halfW = Math.min(0.48, 0.45 * H / W);
+  const reg = regionPixelRect({ x0: 0.5 - halfW, y0: 0.01, x1: 0.5 + halfW, y1: 0.31 }, W, H);
+  if (reg.sw < 60 || reg.sh < 30) return null;
+  if (!catchTop.canvas) { catchTop.canvas = document.createElement('canvas'); catchTop.ctx = catchTop.canvas.getContext('2d', { willReadFrequently: true }); }
+  const c = catchTop.canvas;
+  if (c.width !== reg.sw || c.height !== reg.sh) { c.width = reg.sw; c.height = reg.sh; }
+  const g = catchTop.ctx;
+  g.imageSmoothingEnabled = false;
+  try { g.drawImage(v, reg.sx, reg.sy, reg.sw, reg.sh, 0, 0, reg.sw, reg.sh); } catch (e) { return null; }
+  return { canvas: c, x0: reg.sx, y0: reg.sy, x1: reg.sx + reg.sw, y1: reg.sy + reg.sh, s: 1, W, H };
+}
+/* 같은 영상 프레임 한 장에서 위쪽 띠(이름·배지)와 버튼 띠를 묶는다.
+   버튼 띠는 방금 받은 probe 픽셀을 그대로 쓰고, 영상에서는 위쪽 띠만 1번 복사한다.
+   두 복사 사이에 영상 프레임이 바뀌지 않았으면(currentTime 동일) 같은 프레임으로 확정. */
+function grabCatchFrame(v, probe) {
+  const W = v.videoWidth, H = v.videoHeight;
+  if (!W || !H) return null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const ct = v.currentTime;
+    const pr = (attempt === 0 && probe && probe.W === W && probe.H === H) ? probe : grabButtonProbe(v, W, H);
+    if (!pr) return null;
+    const top = grabTopBand(v, W, H);
+    if (!top) return null;
+    if (v.currentTime === ct || attempt === 1) return makeFrameView(W, H, [top, pr]);
+  }
+  return null;
+}
+const detectProbe = { canvas: null, ctx: null };
+/* 버튼 영역 픽셀(d: cw×ch RGBA, s: 원본 대비 배율)에서 조과 창 여부를 판단한다. */
+function detectPopupInPixels(d, cw, ch, s, W, H, reg) {
+  const wm = new Uint8Array(cw * ch);
+  for (let k = 0, i = 0; k < cw * ch; k++, i += 4) {
+    const r = d[i], gg = d[i + 1], b = d[i + 2];
+    const mn = Math.min(r, gg, b), mx = Math.max(r, gg, b);
     wm[k] = (mn > 185 && mx - mn < 50) ? 1 : 0;
   }
-  const minL = 0.09 * H, tol = Math.max(3, 0.008 * H), t = Math.max(1, Math.round(H / 700));
+  const Hc = H * s;                      // 캔버스 픽셀 기준 높이
+  const minL = 0.09 * Hc, tol = Math.max(3 * s, 0.008 * Hc), t = Math.max(1, Math.round(H / 700 * s));
   // 1) 가로로 긴 흰 줄 (버튼의 위·아래 테두리)
   const runs = [];
-  for (let y = 0; y < sh; y++) {
-    let s = -1, gap = 0;
-    for (let x = 0; x <= sw; x++) {
-      const on = x < sw && wm[y * sw + x] === 1;
-      if (on) { if (s < 0) s = x; gap = 0; }
-      else if (s >= 0) {
-        if (++gap > 2 || x === sw) {
+  for (let y = 0; y < ch; y++) {
+    let st = -1, gap = 0;
+    for (let x = 0; x <= cw; x++) {
+      const on = x < cw && wm[y * cw + x] === 1;
+      if (on) { if (st < 0) st = x; gap = 0; }
+      else if (st >= 0) {
+        if (++gap > 2 || x === cw) {
           const e = x - gap;
-          if (e - s >= minL) runs.push({ y, a: s, b: e });
-          s = -1; gap = 0;
+          if (e - st >= minL) runs.push({ y, a: st, b: e });
+          st = -1; gap = 0;
         }
       }
     }
@@ -512,42 +584,96 @@ function detectCatchPopup(source) {
     let n = 0, m = 0;
     for (let y = Math.ceil(ya); y <= yb; y++) {
       m++; let hit = 0;
-      for (let dx = -t; dx <= t; dx++) { const X = Math.round(x) + dx; if (X >= 0 && X < sw && wm[y * sw + X] === 1) { hit = 1; break; } }
+      for (let dx = -t; dx <= t; dx++) { const X = Math.round(x) + dx; if (X >= 0 && X < cw && wm[y * cw + X] === 1) { hit = 1; break; } }
       n += hit;
     }
     return m ? n / m : 0;
   };
-  // 2) 위·아래 흰 줄이 같은 폭으로 짝을 이루고, 양옆 세로 테두리도 희고, 속은 비어 있는 직사각형 = 버튼
+  // 버튼 속은 어두운 반투명 배경 + 흰 글씨 — 밝은 하늘·구름·나무를 버튼으로 착각하지 않도록
+  // 속(테두리 안쪽) 평균 밝기가 115 미만이고, 아주 밝은 픽셀(≥160)이 35% 미만이어야 버튼이다.
+  const interiorDark = (L, R, T, B) => {
+    const w = R - L, h = B - T;
+    if (w < 4 || h < 4) return false;
+    const x0 = L + w * 0.08, x1 = R - w * 0.08, y0 = T + h * 0.20, y1 = T + h * 0.85;
+    const stepX = Math.max(1, Math.round((x1 - x0) / 24)), stepY = Math.max(1, Math.round((y1 - y0) / 12));
+    let sum = 0, n = 0, bright = 0;
+    for (let y = Math.round(y0); y <= y1; y += stepY) {
+      const row = y * cw;
+      for (let x = Math.round(x0); x <= x1; x += stepX) {
+        const i = (row + x) * 4;
+        const lum = (d[i] + d[i + 1] + d[i + 2]) / 3;
+        sum += lum; n++; if (lum >= 160) bright++;
+      }
+    }
+    return n > 0 && (sum / n) < 115 && (bright / n) < 0.35;
+  };
+  // 2) 위·아래 흰 줄이 같은 폭으로 짝을 이루고, 양옆 세로 테두리도 희고, 속은 어두운 직사각형 = 버튼
   const rects = [];
   for (let i = 0; i < runs.length; i++) {
     const A = runs[i];
     for (let k = i + 1; k < runs.length; k++) {
       const B = runs[k], dy = B.y - A.y;
-      if (dy < 0.03 * H) continue;
-      if (dy > 0.095 * H) break;
+      if (dy < 0.03 * Hc) continue;
+      if (dy > 0.095 * Hc) break;
       if (Math.abs(A.a - B.a) > tol || Math.abs(A.b - B.b) > tol) continue;
       const L = (A.a + B.a) / 2, R = (A.b + B.b) / 2, ratio = (R - L) / dy;
       if (ratio < 2.0 || ratio > 6.5) continue;
       const ya = A.y + dy * 0.15, yb = A.y + dy * 0.85;
       if (colW(L, ya, yb) < 0.65 || colW(R, ya, yb) < 0.65) continue;
       const yi = Math.round(A.y + dy * 0.2); let ins = 0, n = 0;
-      for (let x = L + (R - L) * 0.08; x < R - (R - L) * 0.08; x += (R - L) / 30) { n++; if (wm[yi * sw + Math.round(x)]) ins++; }
+      for (let x = L + (R - L) * 0.08; x < R - (R - L) * 0.08; x += (R - L) / 30) { n++; if (wm[yi * cw + Math.round(x)]) ins++; }
       if (n && ins / n >= 0.5) continue;
-      rects.push({ L: L + sx, R: R + sx, T: A.y + sy, B: B.y + sy });
+      if (!interiorDark(L, R, A.y, B.y)) continue; // ★ 밝은 속(하늘·구름·초원)은 버튼이 아니다
+      rects.push({ L: (L / s) + reg.sx, R: (R / s) + reg.sx, T: (A.y / s) + reg.sy, B: (B.y / s) + reg.sy });
     }
   }
   // 3) 화면 가운데를 사이에 두고 왼쪽·오른쪽에 비슷한 크기의 버튼이 하나씩
-  const mid = W / 2;
+  const mid = W / 2, tolS = tol / s;
   for (const l of rects) {
-    if (l.R > mid + tol) continue;
+    if (l.R > mid + tolS) continue;
     for (const r of rects) {
-      if (r.L < mid - tol) continue;
+      if (r.L < mid - tolS) continue;
       const hl = l.B - l.T, hr = r.B - r.T, wl = l.R - l.L, wr = r.R - r.L;
-      if (Math.abs(l.T - r.T) < tol * 1.5 && Math.abs(hl - hr) < hl * 0.15 && Math.abs(wl - wr) < wl * 0.15 && Math.abs((mid - l.R) - (r.L - mid)) < 0.03 * H + tol) return true;
+      if (Math.abs(l.T - r.T) < tol * 1.5 / s && Math.abs(hl - hr) < hl * 0.15 && Math.abs(wl - wr) < wl * 0.15 && Math.abs((mid - l.R) - (r.L - mid)) < 0.03 * H + tolS) return true;
     }
   }
   return false;
 }
+function detectCatchPopup(source) {
+  const size = getSourceSize(source); if (!size) return false;
+  const W = size.w, H = size.h;
+  const reg = regionPixelRect(catchButtonRegion(W, H), W, H);
+  if (reg.sw < 60 || reg.sh < 30) return false;
+  // 프레임뷰에 버튼 띠가 있으면 그 픽셀을 그대로 사용 (영상 재읽기 0)
+  if (source && source.__fv) {
+    for (const b of source.bands) {
+      if (b.x0 <= reg.sx + 1 && b.x1 >= reg.sx + reg.sw - 1 && b.y0 <= reg.sy + 1 && b.y1 >= reg.sy + reg.sh - 1) {
+        const cw = b.canvas.width, ch = b.canvas.height;
+        if (cw < 8 || ch < 8) return false;
+        let d; try { d = b.canvas.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, cw, ch).data; } catch (e) { return false; }
+        return detectPopupInPixels(d, cw, ch, b.s || 1, W, H, reg);
+      }
+    }
+  }
+  const scale = reg.sw > 1200 ? 0.5 : 1;
+  const cw = Math.max(2, Math.round(reg.sw * scale)), ch = Math.max(2, Math.round(reg.sh * scale));
+  if (!detectProbe.canvas) { detectProbe.canvas = document.createElement('canvas'); detectProbe.ctx = detectProbe.canvas.getContext('2d', { willReadFrequently: true }); }
+  const c = detectProbe.canvas;
+  if (c.width !== cw || c.height !== ch) { c.width = cw; c.height = ch; }
+  const g = detectProbe.ctx;
+  g.imageSmoothingEnabled = scale !== 1; g.imageSmoothingQuality = 'medium';
+  try { g.drawImage(source, reg.sx, reg.sy, reg.sw, reg.sh, 0, 0, cw, ch); } catch (e) { return false; }
+  let d; try { d = g.getImageData(0, 0, cw, ch).data; } catch (e) { return false; }
+  return detectPopupInPixels(d, cw, ch, cw / reg.sw, W, H, reg);
+}
+
+/* 재사용 스크래치 캔버스 — 매 픽셀 분석마다 새 캔버스를 만들지 않아 할당·GC 지연을 없앤다 */
+function scratchCanvas(box, w, h) {
+  if (!box.canvas) { box.canvas = document.createElement('canvas'); box.ctx = box.canvas.getContext('2d', { willReadFrequently: true }); }
+  if (box.canvas.width !== w || box.canvas.height !== h) { box.canvas.width = w; box.canvas.height = h; }
+  return box.ctx;
+}
+const chipScratch = {}, textScratch = {}, badgeScratch = {};
 
 /* 조과 창의 무게·길이 배지(어둡고 채도 낮은 회색 상자)를 찾아 정규화 상자로 돌려준다 */
 function findCatchChips(source) {
@@ -556,11 +682,9 @@ function findCatchChips(source) {
   const x0 = Math.max(0, Math.floor(W / 2 - 0.42 * H)), x1 = Math.min(W, Math.ceil(W / 2 + 0.42 * H));
   const y0 = Math.floor(0.07 * H), y1 = Math.min(H, Math.ceil(0.30 * H));
   const w = x1 - x0, h = y1 - y0; if (w < 40 || h < 20) return [];
-  const c = document.createElement('canvas'); c.width = w; c.height = h;
-  const g = c.getContext('2d', { willReadFrequently: true });
-  try { g.drawImage(source, x0, y0, w, h, 0, 0, w, h); } catch (e) { return []; }
+  const g = scratchCanvas(chipScratch, w, h);
+  try { if (!drawSourceRegion(g, source, x0, y0, w, h, 0, 0, w, h)) return []; } catch (e) { return []; }
   const d = g.getImageData(0, 0, w, h).data;
-  try { c.width = 0; c.height = 0; } catch (e) {}
   const chip = (x, y) => {
     const i = (y * w + x) * 4, r = d[i], gg = d[i + 1], b = d[i + 2];
     const mx = Math.max(r, gg, b), mn = Math.min(r, gg, b), a = (r + gg + b) / 3;
@@ -625,11 +749,9 @@ function findBrightTextBox(source, rx0, ry0, rx1, ry1) {
   const w = x1 - x0, h = y1 - y0;
   const step = Math.max(1, Math.round(Math.max(w, h) / 420));
   const sw = Math.max(2, Math.round(w / step)), sh = Math.max(2, Math.round(h / step));
-  const c = document.createElement('canvas'); c.width = sw; c.height = sh;
-  const g = c.getContext('2d', { willReadFrequently: true });
-  try { g.drawImage(source, x0, y0, w, h, 0, 0, sw, sh); } catch (e) { return null; }
+  const g = scratchCanvas(textScratch, sw, sh);
+  try { if (!drawSourceRegion(g, source, x0, y0, w, h, 0, 0, sw, sh)) return null; } catch (e) { return null; }
   let d; try { d = g.getImageData(0, 0, sw, sh).data; } catch (e) { return null; }
-  try { c.width = 0; c.height = 0; } catch (e) {}
   const colCnt = new Uint16Array(sw), rowCnt = new Uint16Array(sh);
   let total = 0;
   for (let y = 0; y < sh; y++) {
@@ -659,11 +781,9 @@ function findColoredBadgeBox(source, W, H, ux0, ux1, uy0, uy1, chH) {
   const sx1 = clamp(Math.ceil(Math.min(W, ux1 + chH * 12)), sx0 + 2, W);
   const w = sx1 - sx0, h = bandBot - bandTop;
   if (w < 10 || h < 4) return null;
-  const c = document.createElement('canvas'); c.width = w; c.height = h;
-  const g = c.getContext('2d', { willReadFrequently: true });
-  try { g.drawImage(source, sx0, bandTop, w, h, 0, 0, w, h); } catch (e) { return null; }
+  const g = scratchCanvas(badgeScratch, w, h);
+  try { if (!drawSourceRegion(g, source, sx0, bandTop, w, h, 0, 0, w, h)) return null; } catch (e) { return null; }
   let d; try { d = g.getImageData(0, 0, w, h).data; } catch (e) { return null; }
-  try { c.width = 0; c.height = 0; } catch (e) {}
   const colCnt = new Uint16Array(w);
   const isColored = (i) => {
     const r = d[i], gg = d[i + 1], b = d[i + 2];
@@ -703,13 +823,14 @@ function findColoredBadgeBox(source, W, H, ux0, ux1, uy0, uy1, chH) {
 /* 조과 스냅으로 잘라낼 영역(픽셀)을 계산한다.
    1) 무게·길이 배지를 찾으면 → 이름 글씨 + 배지(가치 있음 등 포함) 꼭 맞게 + 여백
    2) 못 찾으면 → 조과 팝업 영역(프리셋/직접 맞춤) 그대로 */
-function computeClipBox(source, regionOverride) {
+function computeClipBox(source, regionOverride, preChips) {
   const size = getSourceSize(source); if (!size) return null;
   const W = size.w, H = size.h;
   const region = regionOverride || getRegion('catch');
   const rr = regionPixelRect(region, W, H);
   let chips = [];
-  try { chips = findCatchChips(source) || []; } catch (e) { chips = []; }
+  if (Array.isArray(preChips)) chips = preChips;
+  else { try { chips = findCatchChips(source) || []; } catch (e) { chips = []; } }
   if (!chips.length) {
     return { sx: rr.sx, sy: rr.sy, sw: rr.sw, sh: rr.sh, chips: 0, tight: false };
   }
@@ -750,9 +871,9 @@ function computeClipBox(source, regionOverride) {
 
 /* 원본(공유 화면·스크린샷 이미지)에서 조과 부분만 잘라 최대 520px WebP dataURL 로 만든다.
    drawImage 1번 + toDataURL 1번 — 보통 10~30ms. */
-function captureFromSource(source, regionOverride) {
+function captureFromSource(source, regionOverride, preChips) {
   const t0 = performance.now();
-  const box = computeClipBox(source, regionOverride);
+  const box = computeClipBox(source, regionOverride, preChips);
   if (!box) return null;
   const scale = Math.min(1, SNAP_MAX_WIDTH / box.sw);
   const dw = Math.max(1, Math.round(box.sw * scale));
@@ -761,7 +882,7 @@ function captureFromSource(source, regionOverride) {
   cv.width = dw; cv.height = dh;
   const g = cv.getContext('2d');
   g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
-  try { g.drawImage(source, box.sx, box.sy, box.sw, box.sh, 0, 0, dw, dh); }
+  try { if (!drawSourceRegion(g, source, box.sx, box.sy, box.sw, box.sh, 0, 0, dw, dh)) { try { cv.width = 0; cv.height = 0; } catch (er) {} return null; } }
   catch (e) { try { cv.width = 0; cv.height = 0; } catch (er) {} return null; }
   let clip = cv.toDataURL('image/webp', SNAP_WEBP_QUALITY);
   if (!/^data:image\/webp/i.test(clip)) clip = cv.toDataURL('image/png');
@@ -999,34 +1120,40 @@ function loopTick() {
 }
 function checkCatch(now) {
   const v = els.shareVideo;
-  const popup = detectCatchPopup(v);
+  const W = v.videoWidth, H = v.videoHeight;
+  if (!W || !H) return;
+  // 이번 틱: 아래 버튼 영역만 한 번 떠서 조과 창이 떴는지 본다 (4K는 절반으로 축소)
+  const probe = grabButtonProbe(v, W, H);
+  const probeView = probe ? makeFrameView(W, H, [probe]) : null;
+  const popup = probeView ? detectCatchPopup(probeView) : false;
   if (popup) {
     if (!CAP.popupOpen) {
       // 같은 조과 창이 아주 잠깐(0.4초 안) 안 보였다 다시 보인 것이면 새 캡처가 아니다 (프레임 끊김 대비)
       let flickerSame = false;
       if (CAP.lastSnapAt && now - CAP.lastSnapAt < 400 && CAP.lastSnapFp) {
         try {
-          const fpNow = regionSignature(getRegion('catch'), 48);
+          const fpNow = catchSignature(v);
           if (fpNow && sigDiff(fpNow, CAP.lastSnapFp) <= 8) flickerSame = true;
         } catch (e) {}
       }
       CAP.popupOpen = true; CAP.pendingFp = null;
       if (flickerSame) { CAP.fpSettleUntil = now + POPUP_SETTLE_MS; return; }
-      snapAutoCatch('popup');
+      snapAutoCatch('popup', probe);
       return;
     }
     // 창을 닫지 않고 다음 물고기가 이어 뜨는 경우 → 이름·숫자 부분이 바뀌면 새 조과로 본다
     if (now < CAP.fpSettleUntil) {
-      const fp = regionSignature(getRegion('catch'), 48);
+      const fp = catchSignature(v);
       if (fp) CAP.lastFp = fp;
       CAP.pendingFp = null;
       return;
     }
-    const fp = regionSignature(getRegion('catch'), 48);
+    const fp = catchSignature(v);
     if (fp && CAP.lastFp && sigDiff(fp, CAP.lastFp) > 8) {
       if (CAP.pendingFp && sigDiff(fp, CAP.pendingFp) <= 8) {
         CAP.pendingFp = null;
-        if (detectCatchPopup(v)) { CAP.lastFp = fp; snapAutoCatch('popup-next'); }
+        // 같은 틱의 버튼 프로브(방금 읽음)로 확인 → 같은 프레임으로 스냅
+        if (detectCatchPopup(probeView)) { CAP.lastFp = fp; snapAutoCatch('popup-next', probe); }
       } else CAP.pendingFp = fp;
     } else CAP.pendingFp = null;
     return;
@@ -1035,41 +1162,57 @@ function checkCatch(now) {
     CAP.popupOpen = false; CAP.lastFp = null; CAP.pendingFp = null;
   }
 }
-function snapAutoCatch(trigger) {
+function snapAutoCatch(trigger, probe) {
   const v = els.shareVideo;
   const t0 = performance.now();
-  const info = captureFromSource(v);
+  // ① 같은 영상 프레임 한 장을 메모리로 복사 (버튼 띠=probe, 위쪽 이름·배지 띠만 영상에서 1번 복사)
+  const frame = grabCatchFrame(v, probe);
+  if (!frame) return null;
+  // ② 그 같은 프레임에 조과 창이 있고, 무게·길이 배지가 2개 이상일 때만 진짜 조과로 인정
+  //    (하늘·나무 오인식 차단 + 창이 닫힌 뒤의 빈 화면 캡처 원천 봉쇄)
+  if (!detectCatchPopup(frame)) { CAP.popupOpen = false; return null; }
+  const chips = findCatchChips(frame);
+  if (chips.length < 2) { CAP.popupOpen = false; return null; }
+  // ③ 통과하자마자 ‘띠링~’ — 인코딩·저장보다 소리부터! (사용자가 삑소리를 바로 듣도록)
+  CAP.lastSnapMs = Math.round((performance.now() - t0) * 10) / 10;
+  playCatchChime();
+  // ④ 크롭·인코딩은 메모리 안의 frameCanvas에서만 (영상 재읽기 0회, 같은 프레임 보장 + 배지 재탐색 생략)
+  const info = captureFromSource(frame, null, chips);
   if (!info) return null;
   const nowMs = Date.now();
   const play = CAP.sessionStart ? Math.max(0, Math.round((nowMs - CAP.sessionStart) / 1000)) : null;
   const res = addClipRecord(info, { capturedAt: nowMs, playTimeSec: play, source: 'auto' });
   const doneMs = Math.round((performance.now() - t0) * 10) / 10;
   CAP.lastSnapAt = performance.now();
-  try { CAP.lastSnapFp = regionSignature(getRegion('catch'), 48) || null; } catch (e) { CAP.lastSnapFp = null; }
+  try { CAP.lastSnapFp = catchSignature(frame) || null; } catch (e) { CAP.lastSnapFp = null; }
   CAP.lastFp = CAP.lastSnapFp;
   CAP.fpSettleUntil = performance.now() + POPUP_SETTLE_MS;
   CAP.lastSnapMs = doneMs;
   CAP.stats.saves++;
   updateSnapPill();
   const num = state.records.length;
-  playCatchChime(); // 저장과 동시에 ‘띠링~’
   toast(`🔔 조과 스냅 저장 #${num} · ${doneMs < 10 ? doneMs.toFixed(1) : Math.round(doneMs)}ms`, 'ok', 1800);
   logCapture(`조과 스냅 저장 #${num} · ${trigger} · ${info.clipW}×${info.clipH} · ${doneMs}ms`, 'ok');
   scheduleAutoRefresh(res.rec.id);
   return res.rec;
 }
-/* 감지 직후 뜬 창이 페이드인 중이었을 수 있으니, 같은 창이 아직 떠 있으면 0.32초 뒤 한 번 더 떠서 더 선명한 스냅으로 갱신 */
+/* 감지 직후 뜬 창이 페이드인 중이었을 수 있으니, 같은 창이 아직 떠 있으면 0.32초 뒤 한 번 더 떠서 더 선명한 스냅으로 갱신.
+   단, 그 새 프레임에도 조과 창 + 무게·길이 배지 2개 이상이 그대로 떠 있을 때만! 창이 닫혔으면 절대 덮어쓰지 않는다. */
 function scheduleAutoRefresh(recId) {
   const sid = CAP.sessionId;
   setTimeout(() => {
     if (!CAP.active || sid !== CAP.sessionId) return;
     try {
       const v = els.shareVideo; if (!v.videoWidth) return;
-      if (!detectCatchPopup(v)) return;
-      const fp = regionSignature(getRegion('catch'), 48);
+      const frame = grabCatchFrame(v, null);       // 새 프레임 한 장 (버튼 띠 + 위쪽 띠)
+      if (!frame) return;
+      if (!detectCatchPopup(frame)) return;
+      const chips = findCatchChips(frame);
+      if (chips.length < 2) return;
+      const fp = catchSignature(frame);
       if (!fp || !CAP.lastFp || sigDiff(fp, CAP.lastFp) > 10) return;
       const rec = state.records.find(r => r.id === recId); if (!rec) return;
-      const info = captureFromSource(v); if (!info) return;
+      const info = captureFromSource(frame, null, chips); if (!info) return;
       if (info.clip !== rec.clip) {
         rec.clip = info.clip; rec.clipW = info.clipW; rec.clipH = info.clipH;
         try { localStorage.setItem(LS.clipPrefix + rec.id, rec.clip); } catch (e) {}
