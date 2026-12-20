@@ -513,6 +513,17 @@ dialog.modal::backdrop { background: rgba(3, 8, 11, .74); backdrop-filter: blur(
 .np-controls .rec-dot { margin-top: 0; }
 .np-share { min-height: 34px; padding: 5px 12px; font-size: 13px; border-radius: 9px; width: auto; }
 .np-water { width: auto; min-width: 126px; max-width: 180px; min-height: 34px; padding: 4px 26px 4px 9px; font-size: 12.5px; font-weight: 700; border-color: var(--line-2); background-color: var(--panel-3); }
+/* 상단 바 해상도 프리셋 선택 — 수역 선택 옆에 항상 보이게 */
+.np-res-pick { display: inline-flex; align-items: center; gap: 5px; flex: 0 1 auto; min-width: 0; max-width: 100%; min-height: 34px; padding: 2px 4px 2px 9px; border: 1px solid var(--line-2); border-radius: 10px; background-color: var(--panel-3); white-space: nowrap; cursor: pointer; }
+.np-res-label { font-size: 12px; font-weight: 800; color: var(--ink-2); letter-spacing: -.01em; }
+.np-res-pick select { width: auto; min-width: 138px; max-width: 190px; min-height: 28px; padding: 2px 24px 2px 6px; font-size: 12.5px; font-weight: 700; border-color: transparent; background-color: transparent; color: var(--ink); }
+.np-res-pick select:hover { border-color: var(--line-2); background-color: #0c1c24; }
+.np-res-pick select:focus { box-shadow: 0 0 0 2px rgba(246, 181, 66, .22); }
+@media (max-width: 640px) {
+  .np-res-pick { padding-left: 7px; }
+  .np-res-label { font-size: 11px; }
+  .np-res-pick select { min-width: 118px; max-width: 160px; font-size: 12px; }
+}
 .np-hudline { font-size: 12px; color: var(--ink-2); font-family: var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; padding: 4px 9px; border-radius: 999px; background: rgba(255, 255, 255, .03); border: 1px solid var(--line); }
 .np-actions { display: flex; gap: 5px; flex-wrap: wrap; margin-left: auto; }
 .np-actions .btn.small { min-height: 32px; padding: 4px 9px; font-size: 12px; }

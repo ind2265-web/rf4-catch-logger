@@ -11,7 +11,7 @@
 /* --------------------------------------------------------------------------
    1) 상수
    -------------------------------------------------------------------------- */
-const APP_VERSION = '1.2.0';
+const APP_VERSION = '1.2.1';
 const TESSERACT_CDN = 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';
 const WEATHERS = ['맑음', '구름 조금', '흐림', '소나기', '비', '폭우', '뇌우', '안개'];
 const LS = {
@@ -145,7 +145,7 @@ const els = {};
   'calibDlg', 'calibFrameInfo', 'calibClose', 'calibStage', 'calibBg', 'calibEmpty', 'calibPreset', 'calibApplyPreset',
   'calibFields', 'calibRefresh', 'calibSample', 'calibOcrTest', 'calibReset', 'calibResult', 'calibSave',
   'helpDlg', 'helpClose', 'helpOk', 'toasts', 'shareVideo',
-  'hudLine', 'btnToggleMap', 'btnCopyAll', 'mapCard', 'captureCard', 'formCard',
+  'topResPreset', 'hudLine', 'btnToggleMap', 'btnCopyAll', 'mapCard', 'captureCard', 'formCard',
   'btnReportPng', 'btnReportPngTop', 'btnReportPrint', 'btnReportReset', 'reportScope', 'reportPaper',
   'repDate', 'repWater', 'repCoord', 'repTemp', 'repTackle', 'repBait', 'btnSound', 'rngSoundVol', 'soundVolVal', 'soundVolWrap',
 ].forEach(id => { els[id] = $id(id); });
@@ -1603,6 +1603,7 @@ async function startShare(demo) {
       state.settings.regions = cloneRegions(REGION_PRESETS[autoKey].regions);
       state.settings.preset = autoKey;
       saveSettings();
+      syncPresetSelects();
       logCapture(`해상도(${v.videoWidth}×${v.videoHeight})에 맞춰 '${REGION_PRESETS[autoKey].label}' 프리셋을 자동 적용했습니다.`, 'ok');
     }
   }
@@ -3038,17 +3039,60 @@ function fillFormFromLastOcr() {
 /* --------------------------------------------------------------------------
    15) 캘리브레이션 대화상자
    -------------------------------------------------------------------------- */
-const CAL = { regions: null, snapshot: null, snapshotFrom: 'none', dirty: false };
+const CAL = { regions: null, snapshot: null, snapshotFrom: 'none', dirty: false, presetKey: null };
+function regionsMatchPreset(regs, presetRegions) {
+  if (!regs || !presetRegions) return false;
+  for (const k of REGION_KEYS) {
+    for (const f of ['x0', 'y0', 'x1', 'y1']) if (Math.abs(presetRegions[k][f] - regs[k][f]) > 0.0015) return false;
+  }
+  return true;
+}
 function detectPresetKey(regs) {
   for (const key of Object.keys(REGION_PRESETS)) {
-    const p = REGION_PRESETS[key].regions; let same = true;
-    for (const k of REGION_KEYS) {
-      for (const f of ['x0', 'y0', 'x1', 'y1']) if (Math.abs(p[k][f] - regs[k][f]) > 0.0015) { same = false; break; }
-      if (!same) break;
-    }
-    if (same) return key;
+    if (regionsMatchPreset(regs, REGION_PRESETS[key].regions)) return key;
   }
   return null;
+}
+/* 16:9 프리셋 3종(FHD·QHD·4K)은 인식 영역이 같아서 detectPresetKey 로는 구분이 안 된다.
+   저장된 state.settings.preset 이 실제 영역과 일치하면 그 값을 그대로 쓴다. */
+function currentPresetKey() {
+  const p = state.settings.preset;
+  if (p && REGION_PRESETS[p] && regionsMatchPreset(state.settings.regions, REGION_PRESETS[p].regions)) return p;
+  return detectPresetKey(state.settings.regions) || 'custom';
+}
+function presetShortLabel(key) {
+  if (key === '16:10') return '2560×1600 / 16:10';
+  if (key === 'ultrawide') return '3440×1440 / 21:9';
+  if (key === 'custom') return '직접 맞춤';
+  return String(key || '').replace('x', '×');
+}
+/* 상단 바 해상도 드롭다운 + 캘리브레이션 대화상자 프리셋 드롭다운을 항상 같은 값으로 맞춘다. */
+function syncPresetSelects() {
+  const key = currentPresetKey();
+  if (els.topResPreset) {
+    const customOpt = els.topResPreset.querySelector('option[value="custom"]');
+    if (customOpt) customOpt.hidden = key !== 'custom';
+    els.topResPreset.value = key;
+  }
+  if (els.calibPreset) els.calibPreset.value = key;
+  return key;
+}
+/* 상단 바에서 해상도 프리셋을 고르면 즉시 적용·저장한다. */
+function applyPreset(key, opts) {
+  opts = opts || {};
+  const p = REGION_PRESETS[key];
+  if (!p) { syncPresetSelects(); return false; }
+  state.settings.regions = cloneRegions(p.regions);
+  state.settings.preset = key;
+  saveSettings();
+  try { resetCaptureSigs(); } catch (e) {}
+  if (CAL.regions) { CAL.regions = cloneRegions(p.regions); CAL.dirty = false; CAL.presetKey = key; try { syncAllBoxes(); } catch (e) {} }
+  syncPresetSelects();
+  if (!opts.silent) {
+    toast(`해상도 프리셋(${presetShortLabel(key)})을 적용했습니다.`, 'ok');
+    logCapture(`해상도 프리셋(${presetShortLabel(key)})을 상단 바에서 적용했습니다.`, 'ok');
+  }
+  return true;
 }
 function resolutionPresetKey(w, h) {
   const r = w / h;
@@ -3122,7 +3166,7 @@ function updateCalibPx(k) {
   const x0 = Math.round(r.x0 * size.w), y0 = Math.round(r.y0 * size.h), x1 = Math.round(r.x1 * size.w), y1 = Math.round(r.y1 * size.h);
   el.textContent = `픽셀 ${size.w}×${size.h}: (${x0}, ${y0}) → (${x1}, ${y1}) · ${x1 - x0}×${y1 - y0}`;
 }
-function markCalibDirty() { CAL.dirty = true; els.calibPreset.value = 'custom'; }
+function markCalibDirty() { CAL.dirty = true; CAL.presetKey = 'custom'; els.calibPreset.value = 'custom'; }
 function onCropPointerDown(e) {
   if (!CAL.regions) return;
   const box = e.target.closest('.crop-box'); if (!box) return;
@@ -3164,7 +3208,7 @@ function setCalibSnapshot(canvas, from) {
   els.calibStage.style.aspectRatio = `${canvas.width} / ${canvas.height}`;
   updateCalibFrameInfo(); updateCalibFieldInputs();
   const key = resolutionPresetKey(canvas.width, canvas.height);
-  if (key && !CAL.dirty && els.calibPreset.value === 'custom') els.calibPreset.value = key;
+  if (key && !CAL.dirty && els.calibPreset.value === 'custom') { els.calibPreset.value = key; CAL.presetKey = key; }
 }
 function takeCalibSnapshot(silent) {
   const v = els.shareVideo;
@@ -3181,12 +3225,13 @@ function takeCalibSnapshot(silent) {
 function openCalib() {
   CAL.regions = cloneRegions(state.settings.regions);
   CAL.snapshot = null; CAL.snapshotFrom = 'none'; CAL.dirty = false;
+  CAL.presetKey = currentPresetKey();
   // 이전 박스/값 초기화
   els.calibEmpty.hidden = false;
   els.calibBg.width = 1280; els.calibBg.height = 720;
   els.calibStage.style.aspectRatio = '16 / 9';
   els.calibResult.innerHTML = '<span class="muted">아직 테스트하지 않았습니다.</span>';
-  els.calibPreset.value = detectPresetKey(CAL.regions) || 'custom';
+  els.calibPreset.value = CAL.presetKey;
   if (!els.calibDlg.open) els.calibDlg.showModal();
   syncAllBoxes();
   takeCalibSnapshot(true);
@@ -3195,7 +3240,7 @@ function openCalib() {
 function applyCalibPreset(key) {
   if (!REGION_PRESETS[key]) { toast('직접 조정한 값이 적용되어 있습니다.', 'warn'); return; }
   CAL.regions = cloneRegions(REGION_PRESETS[key].regions);
-  CAL.dirty = false; els.calibPreset.value = key;
+  CAL.dirty = false; CAL.presetKey = key; els.calibPreset.value = key;
   syncAllBoxes();
   toast(REGION_PRESETS[key].label + ' 배치를 적용했습니다.', 'ok');
 }
@@ -3205,7 +3250,8 @@ function loadSampleIntoCalib() {
   drawMockScene(g, 1920, 1080, 0.4, DEMO_SCRIPT[0].fish, DEMO_SCRIPT[0].hud);
   CAL.dirty = false;
   setCalibSnapshot(c, 'sample');
-  const key = detectPresetKey(CAL.regions); els.calibPreset.value = key || 'custom';
+  const key = (CAL.presetKey && REGION_PRESETS[CAL.presetKey] && regionsMatchPreset(CAL.regions, REGION_PRESETS[CAL.presetKey].regions)) ? CAL.presetKey : (detectPresetKey(CAL.regions) || 'custom');
+  CAL.presetKey = key; els.calibPreset.value = key;
   toast('샘플 화면을 불러왔습니다. ‘이 영역으로 OCR 테스트’를 눌러 보세요.', 'ok');
 }
 function resBlock(kind, title, parsedText, raw, conf) {
@@ -3272,10 +3318,12 @@ async function runCalibOcrTest() {
 function saveCalib() {
   if (!CAL.regions) return;
   state.settings.regions = cloneRegions(CAL.regions);
-  state.settings.preset = detectPresetKey(state.settings.regions) || 'custom';
+  const keep = (CAL.presetKey && REGION_PRESETS[CAL.presetKey] && regionsMatchPreset(state.settings.regions, REGION_PRESETS[CAL.presetKey].regions)) ? CAL.presetKey : null;
+  state.settings.preset = keep || detectPresetKey(state.settings.regions) || 'custom';
   saveSettings();
   resetCaptureSigs();
   CAL.dirty = false;
+  syncPresetSelects();
   try { els.calibDlg.close(); } catch (e) {}
   toast('화면 영역을 저장했습니다. 이제 자동 기록에 적용됩니다.', 'ok');
   logCapture('화면 캘리브레이션을 저장했습니다.');
@@ -4142,11 +4190,17 @@ function applySettingsToUI() {
   els.selLang.value = state.settings.lang;
   els.chkCompass.checked = state.settings.compass !== false;
   updateSoundUI();
+  syncPresetSelects();
   setFormDefaults();
 }
 let filterTimer = null;
 function bindEvents() {
   // 상단
+  if (els.topResPreset) els.topResPreset.addEventListener('change', () => {
+    const key = els.topResPreset.value;
+    if (key === 'custom') { syncPresetSelects(); return; }
+    applyPreset(key);
+  });
   els.btnOpenCalib.addEventListener('click', openCalib);
   els.btnOpenHelp.addEventListener('click', () => els.helpDlg.showModal());
   els.helpClose.addEventListener('click', () => els.helpDlg.close());
@@ -4310,7 +4364,7 @@ function bindEvents() {
 
   // 캘리브레이션
   els.calibClose.addEventListener('click', () => els.calibDlg.close());
-  els.calibDlg.addEventListener('close', () => { CAL.regions = null; CAL.snapshot = null; CAL.snapshotFrom = 'none'; });
+  els.calibDlg.addEventListener('close', () => { CAL.regions = null; CAL.snapshot = null; CAL.snapshotFrom = 'none'; CAL.presetKey = null; syncPresetSelects(); });
   els.calibDlg.addEventListener('click', e => { if (e.target === els.calibDlg) els.calibDlg.close(); });
   els.calibPreset.addEventListener('change', () => { /* 적용 버튼을 눌러야 적용됨 */ });
   els.calibApplyPreset.addEventListener('click', () => applyCalibPreset(els.calibPreset.value));

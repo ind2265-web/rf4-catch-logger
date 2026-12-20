@@ -49,6 +49,17 @@
         <option value="level_012_north_sea">노르웨이 해</option>
         <option value="level_019_american_pond">엘크 호수</option>
       </select>
+      <label class="np-res-pick" for="topResPreset" title="게임 화면 해상도에 맞춰 인식 영역(프리셋)을 한 번에 바꿉니다. 고르는 즉시 적용·저장되고, 상자를 직접 조정하면 ‘직접 맞춤’으로 표시됩니다">
+        <span class="np-res-label">🖥 해상도</span>
+        <select id="topResPreset" aria-label="해상도 프리셋 선택">
+          <option value="3840x2160">3840×2160 (4K)</option>
+          <option value="2560x1440">2560×1440 (QHD)</option>
+          <option value="1920x1080">1920×1080 (FHD)</option>
+          <option value="16:10">2560×1600 / 16:10</option>
+          <option value="ultrawide">3440×1440 / 21:9</option>
+          <option value="custom" hidden>직접 맞춤</option>
+        </select>
+      </label>
       <span id="hudLine" class="np-hudline" aria-live="polite">HUD 대기 중</span>
       </div>
       <div class="hero-line hero-statusline">
@@ -420,7 +431,7 @@
     <ol class="help-steps">
       <li><b>여는 방법</b> — 이 폴더를 로컬 서버로 열거나 Cloudflare Workers에 올려 HTTPS 주소로 엽니다. (README의 ‘PC에서 실행하기’ 참고) Chrome 또는 Edge 최신 버전을 권장합니다.</li>
       <li><b>화면 공유</b> — 상단의 <b>게임 화면 공유 시작</b>을 누르고, 뜨는 창에서 <b>창</b> 탭 → <b>Russian Fishing 4</b>를 고릅니다. 화면 영상은 브라우저 밖으로 나가지 않고, 글자만 읽어 이 컴퓨터에 저장합니다.</li>
-      <li><b>영역 맞추기</b> — <b>영역 맞추기</b>에서 상자 4개(조과 팝업, 상단 HUD, 좌표, 나침반)를 실제 게임 UI에 맞춥니다. 해상도 프리셋을 먼저 적용하고 미세 조정하세요. <b>이 영역으로 OCR 테스트</b>로 글자가 제대로 읽히는지 바로 확인할 수 있습니다.</li>
+      <li><b>영역 맞추기</b> — 상단 바(수역 선택 옆)의 <b>🖥 해상도</b> 드롭다운에서 게임 화면 해상도 프리셋(4K·QHD·FHD·16:10·21:9)을 고르면 인식 영역이 즉시 적용·저장됩니다. <b>⚙ 영역 맞추기</b>에서 상자 4개(조과 팝업, 상단 HUD, 좌표, 나침반)를 실제 게임 UI에 맞게 미세 조정하고, <b>이 영역으로 OCR 테스트</b>로 글자가 제대로 읽히는지 바로 확인할 수 있습니다. 상자를 직접 조정하면 상단 해상도 표시가 <b>직접 맞춤</b>으로 바뀝니다.</li>
       <li><b>낚시하기</b> — 이제 게임에서 낚시만 하면 됩니다. 조과 창(어종·무게·길이)이 뜨면 그 순간의 화면을 떠 두고 한 번 읽어, 메모장에 <b>잡은 시간 · 물고기 이름 · 무게 · 플레이 시간</b> 한 줄로 적습니다. 무게를 못 읽어도 어종을 사전에서 알아보면 어종만이라도 기록합니다.</li>
       <li><b>메모장 활용</b> — <b>📋 복사</b>로 보이는 조과를 한 줄씩 복사해 카톡·메모장에 붙여넣고, <b>CSV</b>로 파일로 내보냅니다. 행의 📋는 그 줄만 복사, ✎는 수정, ✕는 삭제입니다.</li>
       <li><b>알림음</b> — 조과가 자동으로 기록되면 ‘띠링~’ 소리가 나고, <b>🔔 알림음 켜짐</b> 버튼으로 끄고 켤 수 있습니다(기본 켜짐). 그 옆의 <b>🔊 음량</b> 슬라이더(0~100%, 기본 100%)로 소리 크기를 맞출 수 있고, 슬라이더를 움직이면 미리 소리를 들어볼 수 있습니다. 게임 뒤에 탭을 두어도 소리가 나도록 <b>게임 화면 공유 시작</b>을 누를 때 오디오를 미리 준비합니다.</li>
