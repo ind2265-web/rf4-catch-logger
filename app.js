@@ -11,7 +11,7 @@
 /* --------------------------------------------------------------------------
    1) 상수
    -------------------------------------------------------------------------- */
-const APP_VERSION = '1.3.2';
+const APP_VERSION = '1.4.0';
 const TESSERACT_CDN = 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';
 const WEATHERS = ['맑음', '구름 조금', '흐림', '소나기', '비', '폭우', '뇌우', '안개'];
 const LS = {
@@ -20,6 +20,7 @@ const LS = {
   hud: 'rf4catchlog.hud.v1',
   customMap: 'rf4catchlog.custommap.v1',
   reportMeta: 'rf4catchlog.reportmeta.v1',
+  nameCache: 'rf4_name_cache_v1', // 어종 이름 그림(서명) 캐시 — 한 번 읽은 어종은 다음부터 0.01초 만에 알아본다
 };
 
 /* RF4 수역(맵) 18곳.
@@ -372,6 +373,51 @@ function playChimePreview() {
   SOUND.previewAt = now;
   playCatchChime(true);
 }
+/* 즉시 캡처 확인음 ‘찰칵!’ — 화면 공유 중 조과 창을 감지한 그 자리에서(OCR을 기다리지 않고)
+   바로 울린다. 같은 알림음 설정(켜짐/꺼짐 · 음량 슬라이더)을 그대로 따르며,
+   저장 완료 ‘띠링~’(C6→E6)과 구분되도록 아주 짧은 셔터 클릭 + 높은 두 음(E6→A6)으로 만든다. */
+function playSnapChime(forcePreview) {
+  if (!forcePreview && state.settings.sound === false) return;
+  try {
+    const vol = soundVolume();
+    if (vol <= 0) return;
+    const ctx = ensureAudioContext();
+    if (!ctx) return;
+    if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+    SOUND.master.gain.value = vol * 1.15;
+    const t0 = ctx.currentTime + 0.01;
+    // 1) ‘찰-’ 셔터 클릭: 아주 짧은 높은 사각파 스윕
+    const click = ctx.createOscillator(), cg = ctx.createGain();
+    click.type = 'square';
+    click.frequency.setValueAtTime(2400, t0);
+    click.frequency.exponentialRampToValueAtTime(900, t0 + 0.028);
+    cg.gain.setValueAtTime(0.0001, t0);
+    cg.gain.exponentialRampToValueAtTime(0.30, t0 + 0.004);
+    cg.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.045);
+    click.connect(cg); cg.connect(SOUND.master);
+    click.start(t0); click.stop(t0 + 0.06);
+    click.onended = () => { try { cg.disconnect(); } catch (e) {} };
+    // 2) ‘-칵!’ 확인음: 높고 맑은 E6 → A6
+    const notes = [
+      { freq: 1318.5, at: 0.05,  dur: 0.09, vol: 0.42 }, // E6
+      { freq: 1760.0, at: 0.105, dur: 0.14, vol: 0.46 }, // A6
+    ];
+    for (const n of notes) {
+      const osc = ctx.createOscillator(), osc2 = ctx.createOscillator();
+      const gain = ctx.createGain(), g2 = ctx.createGain();
+      osc.type = 'sine'; osc.frequency.value = n.freq;
+      osc2.type = 'sine'; osc2.frequency.value = n.freq * 2; g2.gain.value = 0.14;
+      osc.connect(gain); osc2.connect(g2); g2.connect(gain); gain.connect(SOUND.master);
+      const g = gain.gain;
+      g.setValueAtTime(0.0001, t0 + n.at);
+      g.exponentialRampToValueAtTime(n.vol, t0 + n.at + 0.008);
+      g.exponentialRampToValueAtTime(0.0001, t0 + n.at + n.dur);
+      osc.start(t0 + n.at); osc2.start(t0 + n.at);
+      osc.stop(t0 + n.at + n.dur + 0.02); osc2.stop(t0 + n.at + n.dur + 0.02);
+      osc.onended = () => { try { osc2.disconnect(); g2.disconnect(); gain.disconnect(); } catch (e) {} };
+    }
+  } catch (e) {}
+}
 function updateSoundUI() {
   const on = state.settings.sound !== false;
   const b = els.btnSound;
@@ -379,7 +425,7 @@ function updateSoundUI() {
     b.textContent = on ? '🔔 알림음 켜짐' : '🔕 알림음 꺼짐';
     b.classList.toggle('off', !on);
     b.setAttribute('aria-pressed', on ? 'true' : 'false');
-    b.title = on ? '조과가 자동 기록될 때 ‘띠링~’ 알림음이 납니다 (누르면 끄기)' : '알림음이 꺼져 있습니다 (누르면 켜기)';
+    b.title = on ? '조과를 캡처하면 ‘찰칵!’, 자동 기록되면 ‘띠링~’ 알림음이 납니다 (누르면 끄기)' : '알림음이 꺼져 있습니다 (누르면 켜기)';
   }
   const vol = Math.round(soundVolume() * 100);
   if (els.rngSoundVol && String(els.rngSoundVol.value) !== String(vol)) els.rngSoundVol.value = String(vol);
@@ -1326,6 +1372,167 @@ function tightCropScale(src, targetH, opts) {
   return c;
 }
 
+/* --------------------------------------------------------------------------
+   8-c) 어종 이름 그림 서명 캐시 (rf4_name_cache_v1)
+   RF4의 어종 이름은 매번 같은 글꼴·배치로 그려진다. 이름 칸을 이진화·타이트 크롭한
+   캔버스를 64×20으로 정규화한 ‘서명’을 만들어 두고, 다음에 같은 그림이 나오면
+   한글 Tesseract를 아예 돌리지 않고 캐시된 어종 이름을 바로 쓴다 (0.01초 이하).
+   - 비슷한 짧은 이름(붕어 vs 잉어 등)을 잘못 맞추지 않도록 높은 문턱(0.92)과
+     2등(다른 어종)과의 충분한 차이(0.04)를 모두 통과해야 캐시 히트로 본다.
+   - 캐시는 localStorage ‘rf4_name_cache_v1’ 에 최대 120개까지 저장한다.
+   -------------------------------------------------------------------------- */
+const NAME_SIG_W = 64, NAME_SIG_H = 20;
+const NAME_CACHE_MAX = 120;
+const NAME_CACHE_MIN_SIM = 0.92;   // 캐시 히트 최소 유사도
+const NAME_CACHE_MIN_MARGIN = 0.04; // 2등(다른 어종)과 최소 차이
+const NAME_CACHE = [];
+let nameCacheLoaded = false;
+
+/* 이진화된 이름 캔버스(검은 글씨/흰 바탕) → 64×20 그레이스케일 서명.
+   여백을 다시 잘라 글자 영역만 비율을 유지한 채 64×20 가운데에 맞춘다 (해상도가 달라도 같은 모양). */
+function makeNameSignature(cv) {
+  if (!cv || !cv.width || !cv.height) return null;
+  const w = cv.width, h = cv.height;
+  let d;
+  try { d = cv.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, w, h).data; } catch (e) { return null; }
+  let x0 = w, y0 = h, x1 = -1, y1 = -1;
+  for (let y = 0; y < h; y++) {
+    const off = y * w * 4;
+    for (let x = 0; x < w; x++) {
+      const i = off + x * 4;
+      const l = d[i] * 0.299 + d[i + 1] * 0.587 + d[i + 2] * 0.114;
+      if (l < 128) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    }
+  }
+  if (x1 < x0 || y1 < y0) return null;
+  const bw = x1 - x0 + 1, bh = y1 - y0 + 1;
+  const out = document.createElement('canvas'); out.width = NAME_SIG_W; out.height = NAME_SIG_H;
+  const g = out.getContext('2d', { willReadFrequently: true });
+  g.fillStyle = '#ffffff'; g.fillRect(0, 0, NAME_SIG_W, NAME_SIG_H);
+  g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
+  const sc = Math.min(NAME_SIG_W / bw, NAME_SIG_H / bh);
+  const dw = Math.max(1, Math.round(bw * sc)), dh = Math.max(1, Math.round(bh * sc));
+  const dx = Math.round((NAME_SIG_W - dw) / 2), dy = Math.round((NAME_SIG_H - dh) / 2);
+  try { g.drawImage(cv, x0, y0, bw, bh, dx, dy, dw, dh); } catch (e) { try { out.width = 0; out.height = 0; } catch (e2) {} return null; }
+  const od = g.getImageData(0, 0, NAME_SIG_W, NAME_SIG_H).data;
+  const sig = new Uint8Array(NAME_SIG_W * NAME_SIG_H);
+  for (let p = 0, i = 0; p < sig.length; p++, i += 4) sig[p] = (od[i] * 0.299 + od[i + 1] * 0.587 + od[i + 2] * 0.114) | 0;
+  try { out.width = 0; out.height = 0; } catch (e) {}
+  return sig;
+}
+
+/* 두 64×20 서명의 닮은 정도 (정규화 상관계수, 1에 가까울수록 같은 그림) */
+function nameSigSimilarity(a, b) {
+  if (!a || !b || a.length !== b.length || !a.length) return 0;
+  const n = a.length;
+  let sa = 0, sb = 0;
+  for (let i = 0; i < n; i++) { sa += a[i]; sb += b[i]; }
+  const ma = sa / n, mb = sb / n;
+  let num = 0, da = 0, db = 0;
+  for (let i = 0; i < n; i++) { const x = a[i] - ma, y = b[i] - mb; num += x * y; da += x * x; db += y * y; }
+  if (!da || !db) return 0;
+  return num / Math.sqrt(da * db);
+}
+
+function nameSigToB64(sig) {
+  let s = '';
+  for (let i = 0; i < sig.length; i++) s += String.fromCharCode(sig[i]);
+  try { return btoa(s); } catch (e) { return ''; }
+}
+function nameSigFromB64(b64) {
+  try {
+    const bin = atob(String(b64 || ''));
+    if (bin.length !== NAME_SIG_W * NAME_SIG_H) return null;
+    const sig = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) sig[i] = bin.charCodeAt(i);
+    return sig;
+  } catch (e) { return null; }
+}
+
+function loadNameCache(force) {
+  if (nameCacheLoaded && !force) return;
+  nameCacheLoaded = true;
+  if (force) NAME_CACHE.length = 0;
+  try {
+    const raw = localStorage.getItem(LS.nameCache);
+    if (!raw) return;
+    const parsed = JSON.parse(raw);
+    const list = Array.isArray(parsed) ? parsed : (parsed && Array.isArray(parsed.entries) ? parsed.entries : []);
+    for (const e of list) {
+      if (!e || !e.name || !e.sig) continue;
+      const sig = nameSigFromB64(e.sig);
+      if (sig) NAME_CACHE.push({ name: String(e.name), sig, at: +e.at || 0 });
+    }
+    while (NAME_CACHE.length > NAME_CACHE_MAX) NAME_CACHE.shift();
+  } catch (e) { /* 손상된 캐시는 무시하고 새로 쌓는다 */ }
+}
+
+function saveNameCache() {
+  try {
+    localStorage.setItem(LS.nameCache, JSON.stringify({ v: 1, entries: NAME_CACHE.map(e => ({ name: e.name, sig: nameSigToB64(e.sig), at: e.at || 0 })) }));
+  } catch (e) { /* 저장 공간 부족 등은 무시 (캐시는 없어도 동작) */ }
+}
+
+/* 서명으로 캐시 조회 — 문턱과 2등(다른 어종)과의 차이를 모두 통과해야 히트 */
+function lookupNameCache(sig) {
+  loadNameCache();
+  if (!sig || !NAME_CACHE.length) return null;
+  const scored = NAME_CACHE.map(e => ({ name: e.name, sim: nameSigSimilarity(sig, e.sig), entry: e })).sort((a, b) => b.sim - a.sim);
+  const best = scored[0];
+  if (!best || best.sim < NAME_CACHE_MIN_SIM) return null;
+  let second = null;
+  for (let i = 1; i < scored.length; i++) { if (scored[i].name !== best.name) { second = scored[i]; break; } }
+  if (second && best.sim - second.sim < NAME_CACHE_MIN_MARGIN) return null;
+  best.entry.at = Date.now(); // 최근 사용 시각 (LRU)
+  return { name: best.name, sim: best.sim, secondSim: second ? second.sim : null };
+}
+
+/* 새 어종 서명을 캐시에 저장 — 같은 이름·거의 같은 서명이 이미 있으면 중복 저장하지 않는다 */
+function rememberNameInCache(name, sig) {
+  loadNameCache();
+  name = String(name || '').trim();
+  if (!name || !sig || sig.length !== NAME_SIG_W * NAME_SIG_H) return false;
+  const same = NAME_CACHE.find(e => e.name === name && nameSigSimilarity(sig, e.sig) >= 0.97);
+  if (same) { same.at = Date.now(); return false; }
+  NAME_CACHE.push({ name, sig, at: Date.now() });
+  while (NAME_CACHE.length > NAME_CACHE_MAX) {
+    let oi = 0;
+    for (let i = 1; i < NAME_CACHE.length; i++) if ((NAME_CACHE[i].at || 0) < (NAME_CACHE[oi].at || 0)) oi = i;
+    NAME_CACHE.splice(oi, 1);
+  }
+  saveNameCache();
+  return true;
+}
+
+/* 원본(이미지·비디오·캔버스)을 캔버스로 정규화 — buildCatchStitch 와 같은 픽셀 경로를 쓰기 위함 */
+function normalizeCatchSource(source, W, H) {
+  try {
+    const isCanvas = (typeof HTMLCanvasElement !== 'undefined' && source instanceof HTMLCanvasElement) ||
+                     (typeof OffscreenCanvas !== 'undefined' && source instanceof OffscreenCanvas);
+    if (!isCanvas) {
+      const norm = document.createElement('canvas'); norm.width = W; norm.height = H;
+      const ng = norm.getContext('2d');
+      try { ng.drawImage(source, 0, 0, W, H); return norm; } catch (e) { try { norm.width = 0; norm.height = 0; } catch (e2) {} }
+    }
+  } catch (e) {}
+  return source;
+}
+
+/* 이름 칸 → 서명: prepWhiteText 이진화 + tightCropScale(170, smooth:false) 후 64×20 서명 */
+function nameSignatureForBox(src, nameBox) {
+  if (!src || !nameBox) return null;
+  let ncv = null, nt = null;
+  try {
+    ncv = prepWhiteText(src, nameBox, { lineH: 100, min: 120 });
+    if (ncv) nt = tightCropScale(ncv, 170, { smooth: false });
+    return nt ? makeNameSignature(nt) : null;
+  } catch (e) { return null; }
+  finally {
+    try { if (ncv) { ncv.width = 0; ncv.height = 0; } } catch (e) {}
+    try { if (nt) { nt.width = 0; nt.height = 0; } } catch (e) {}
+  }
+}
+
 /* 원본 화면에서 밝은 글씨(흰 글씨) 영역만 꼭 맞게 잘라 키운 캔버스 — 이진화가 흐릿한 화면의 보조 판독용 */
 function cropBrightTextTight(source, region, targetH) {
   const size = getSourceSize(source); if (!size) return null;
@@ -1381,7 +1588,7 @@ function buildCatchStitch(source, W, H, nameBox, chipBoxes) {
       release(ncv);
       if (nt) rows.push(nt);
     }
-    if (rows.length && chipBoxes && chipBoxes.length) {
+    if (chipBoxes && chipBoxes.length && (!nameBox || rows.length)) {
       for (const k of chipBoxes) {
         const skip = (k.chH * 0.95) / W; // 왼쪽 아이콘을 잘라낸다
         const box = { x0: k.x0 + skip, x1: Math.min(1, k.x1), y0: k.y0, y1: k.y1 };
@@ -1392,8 +1599,9 @@ function buildCatchStitch(source, W, H, nameBox, chipBoxes) {
       }
     }
   } finally { release(norm); }
-  // 이름 1 + 배지 2 = 3줄이 모두 준비됐을 때만 한 장으로 합친다
-  if (rows.length < 1 + chipBoxes.length) { for (const r of rows) release(r); return null; }
+  // 이름 1(있으면) + 배지 2 = 필요한 줄이 모두 준비됐을 때만 한 장으로 합친다
+  const needRows = (nameBox ? 1 : 0) + (chipBoxes ? chipBoxes.length : 0);
+  if (!needRows || rows.length < needRows) { for (const r of rows) release(r); return null; }
   const gap = 30, margin = 20;
   const w = Math.max(...rows.map(c => c.width)) + margin * 2;
   const h = rows.reduce((a, c) => a + c.height, 0) + gap * (rows.length - 1) + margin * 2;
@@ -1408,7 +1616,7 @@ function buildCatchStitch(source, W, H, nameBox, chipBoxes) {
 /* 조과 창을 여러 방식(배지 기준 이름·숫자 / 줄 분리 PSM 7 / 통짜 PSM 6)으로 읽고
    가장 그럴듯한 결과를 고른다. 진단용으로 시도별 원문도 함께 돌려준다. */
 async function recognizeCatch(source, region) {
-  const size = getSourceSize(source); if (!size) return { parsed: parseCatchText(''), text: '', confidence: 0, pass: '', passes: [], chips: 0, popup: false };
+  const size = getSourceSize(source); if (!size) return { parsed: parseCatchText(''), text: '', confidence: 0, pass: '', passes: [], chips: 0, popup: false, cacheHit: null };
   const W = size.w, H = size.h;
   const passes = [];
   const add = (label, parsed, text, confidence) => {
@@ -1445,31 +1653,72 @@ async function recognizeCatch(source, region) {
   let chips = [];
   try { chips = findCatchChips(source); } catch (e) { chips = []; }
   let chipsTopY = null, knownChipsName = null, stitchedDone = false;
+  let nameCacheHit = null, nameCacheMs = 0, nameSig = null;
   if (chips.length) {
     const nameBox = catchNameBoxFromChips(W, H, chips);
     const topY0 = Math.min(...chips.map(c => c.y0));
-    // 0) 이름·무게·길이를 한 장에 세로로 이어 붙여 OCR 1번으로 읽어 본다 (가장 빠른 경로)
-    //    어종이 확실하고 무게·길이까지 다 읽혔을 때만 채택하고, 조금이라도 어긋나면 아래 기존 단계로 넘어간다
+    // 0) 어종 이름은 먼저 그림 서명 캐시(rf4_name_cache_v1)로 확인한다.
+    //    - 캐시 히트(유사도 ≥ 0.92 & 2등 다른 어종과 충분한 차이): 이름 한글 OCR을 통째로 건너뛰고
+    //      무게·길이 배지 두 개만 이어 붙여 OCR 1번! (이름 조회 0.001초)
+    //    - 캐시 미스(새 어종): 기존처럼 이름+배지 1-shot stitch 로 읽고, 확실하면 서명을 캐시에 저장
     const rowChips0 = chips.filter(c => Math.abs(c.y0 - topY0) < 0.02).slice(0, 4);
     const chipPair = (rowChips0.length ? rowChips0 : chips.slice(0, 2)).slice(0, 2);
     if (nameBox && chipPair.length >= 2) {
-      let stitchedCv = null;
-      try { stitchedCv = buildCatchStitch(source, W, H, nameBox, chipPair); } catch (e) { stitchedCv = null; }
-      if (stitchedCv) {
-        try {
-          const r = await OCR.recognize(stitchedCv, 1, { psm: '6' });
-          const stText = (r.text || '').trim();
-          const stParsed = parseCatchText(stText);
-          if (complete(stParsed) && speciesConfident(stParsed)) {
-            add('stitch', stParsed, stText, r.confidence);
-            stitchedDone = true;
-          }
-        } finally { try { stitchedCv.width = 0; stitchedCv.height = 0; } catch (e) {} }
+      const normSrc = normalizeCatchSource(source, W, H);
+      try { nameSig = nameSignatureForBox(normSrc, nameBox); } catch (e) { nameSig = null; }
+      if (nameSig) {
+        const tLook = performance.now();
+        try { nameCacheHit = lookupNameCache(nameSig); } catch (e) { nameCacheHit = null; }
+        nameCacheMs = Math.round(performance.now() - tLook);
       }
+      if (nameCacheHit) {
+        // ⚡ 캐시 히트 — 배지(무게·길이) 두 개만 이어 붙여 OCR 1번 (psm 6)
+        let chipCv = null;
+        try { chipCv = buildCatchStitch(normSrc, W, H, null, chipPair); } catch (e) { chipCv = null; }
+        if (chipCv) {
+          try {
+            const r = await OCR.recognize(chipCv, 1, { psm: '6' });
+            const chipText = (r.text || '').trim();
+            const stText = (nameCacheHit.name + '\n' + chipText).trim();
+            const stParsed = parseCatchText(stText);
+            if (complete(stParsed) && speciesConfident(stParsed)) {
+              add('cache', stParsed, stText, r.confidence);
+              stitchedDone = true;
+              nameCacheHit.used = true;
+              logCapture(`⚡ 캐시 히트: ${nameCacheHit.name} (${nameCacheMs}ms)`);
+            }
+          } finally { try { chipCv.width = 0; chipCv.height = 0; } catch (e) {} }
+        }
+        if (!stitchedDone) {
+          knownChipsName = nameCacheHit.name; // 이름은 확실하니 대체 단계에서도 이름 OCR은 건너뛴다
+          logCapture(`⚡ 캐시 히트(이름): ${nameCacheHit.name} (${nameCacheMs}ms) · 배지 재판독`);
+        }
+      }
+      if (!stitchedDone) {
+        // 기존 1-shot stitch: 이름 + 무게 + 길이를 한 장에 이어 붙여 OCR 1번
+        let stitchedCv = null;
+        const useNameBox = knownChipsName ? null : nameBox;
+        try { stitchedCv = buildCatchStitch(normSrc, W, H, useNameBox, chipPair); } catch (e) { stitchedCv = null; }
+        if (stitchedCv) {
+          try {
+            const r = await OCR.recognize(stitchedCv, 1, { psm: '6' });
+            const stText = (r.text || '').trim();
+            const stParsed = parseCatchText((knownChipsName ? knownChipsName + '\n' : '') + stText);
+            if (complete(stParsed) && speciesConfident(stParsed)) {
+              add('stitch', stParsed, stText, r.confidence);
+              stitchedDone = true;
+              if (!knownChipsName && nameSig && stParsed.name) {
+                try { if (rememberNameInCache(stParsed.name, nameSig)) logCapture(`📝 이름 캐시 저장: ${stParsed.name}`); } catch (e) {}
+              }
+            }
+          } finally { try { stitchedCv.width = 0; stitchedCv.height = 0; } catch (e) {} }
+        }
+      }
+      if (normSrc !== source) { try { normSrc.width = 0; normSrc.height = 0; } catch (e) {} }
     }
     if (!stitchedDone) {
     const nameReads = [];
-    if (nameBox) {
+    if (nameBox && !knownChipsName) {
       // (a) 흰 글씨 전용 이진화 → 글자 영역만 꼭 맞게 잘라 크게 키워 읽는다
       const ncv = prepWhiteText(source, nameBox, { lineH: 100, min: 120 });
       let nameA = '';
@@ -1495,7 +1744,13 @@ async function recognizeCatch(source, region) {
     const topY = Math.min(...chips.map(c => c.y0));
     chipsTopY = topY; // Pass 2에서 배지 위(이름 칸) 줄을 건너뛸 기준
     const confNameRead = nameReads.find(nr => speciesConfident(parseCatchText(nr.text)));
-    if (confNameRead) knownChipsName = confNameRead.text;
+    if (confNameRead) {
+      knownChipsName = confNameRead.text;
+      // 대체 단계에서 이름을 확실히 읽었으면 이 그림도 캐시에 저장해 둔다
+      if (!nameCacheHit && nameSig) {
+        try { const pN = parseCatchText(confNameRead.text); if (speciesConfident(pN) && rememberNameInCache(pN.name, nameSig)) logCapture(`📝 이름 캐시 저장: ${pN.name}`); } catch (e) {}
+      }
+    }
     const rowChips = chips.filter(c => Math.abs(c.y0 - topY) < 0.02).slice(0, 4);
     const statsParts = [];
     let statsText = '';
@@ -1562,7 +1817,7 @@ async function recognizeCatch(source, region) {
   if (!parsed.name) { const n = sorted.find(p => p.parsed.name); if (n) { parsed.name = n.parsed.name; parsed.rawName = n.parsed.rawName; parsed.snapped = n.parsed.snapped; parsed.matched = n.parsed.matched; parsed.exact = n.parsed.exact; parsed.matchScore = n.parsed.matchScore; } }
   let popup = false;
   try { popup = detectCatchPopup(source); } catch (e) {}
-  return { parsed, text: best.text, confidence: best.confidence, pass: best.label || '', passes, chips: chips.length, popup };
+  return { parsed, text: best.text, confidence: best.confidence, pass: best.label || '', passes, chips: chips.length, popup, cacheHit: (nameCacheHit && nameCacheHit.used) ? nameCacheHit.name : null, cacheMs: nameCacheHit ? nameCacheMs : null };
 }
 
 /* 어종 사전에 맞는 이름인가 (정확 일치 또는 충분히 높은 유사도) */
@@ -1642,12 +1897,15 @@ function analyzeCompass(source, region) {
 const CATCH_LOOP_MS = 50;
 const CATCH_TICK_MS = 150;      // 일반 모드 조과 영역 확인 주기
 const POPUP_CHECK_MS = 140;     // 일반 모드 ‘보관하기·풀어주기’ 버튼(조과 창) 검사 주기
-const POPUP_SETTLE_MS = 90;     // 조과 창 확인 지연 (짧게 닫아도 스냅샷으로 읽음)
+const POPUP_SETTLE_MS = 90;     // (v1.3 이하 호환 상수) 조과 창 확인 지연
+const SNAP_QUEUE_MAX = 6;       // 캡처 대기열 최대 길이 (4K 캔버스 한 장 ≈ 33MB — 너무 쌓이면 오래된 것부터 버림)
 const CAP = {
   active: false, mode: '', stream: null, track: null, demo: null, timer: null,
   frameInfo: '', sessionId: 0, sessionStart: 0, sessionStartAt: 0,
+  ocrQueue: [], queueBusy: false, queuePromise: null, queueCurrent: null, // 즉시 캡처한 조과 프레임 대기열 (백그라운드 OCR)
   catch: { prev: null, lastSig: null, lastAt: 0, busy: false, busySince: 0, pendingAt: 0, motionStart: 0, forcedAt: 0, popupOpen: false, popupDone: false, popupAt: 0, lastPopupFp: null, pendingFp: null, lastPopupCheck: 0, popupSeen: false,
-           snap: null, mssnap: null, popupSnap: false, settleTimer: null, popupSession: 0, lastSaved: null, fpSettleUntil: 0 },
+           snap: null, mssnap: null, popupSnap: false, settleTimer: null, popupSession: 0, lastSaved: null, fpSettleUntil: 0,
+           lastSnapAt: 0, lastSnapFp: null },
   hud: { prevTop: null, prevBot: null, busy: false, busySince: 0, pendingAt: 0, motionStart: 0, lastForced: 0, tentative: {}, promise: null, lastDoneAt: 0, tentRetries: 0, lastTryAt: 0 },
   compass: { tentative: null },
   stats: { checks: 0, ocr: 0, hudOcr: 0, skips: 0, saves: 0, startedAt: 0 },
@@ -1672,6 +1930,7 @@ function resetCaptureSigs() {
   CAP.catch.prev = null; CAP.catch.lastSig = null; CAP.catch.pendingAt = 0; CAP.catch.motionStart = 0;
   CAP.catch.popupOpen = false; CAP.catch.popupDone = false; CAP.catch.popupAt = 0; CAP.catch.lastPopupFp = null; CAP.catch.pendingFp = null;
   CAP.catch.lastPopupCheck = 0; CAP.catch.popupSeen = false; CAP.catch.popupSnap = false;
+  CAP.catch.lastSnapAt = 0; CAP.catch.lastSnapFp = null;
   clearTimeout(CAP.catch.settleTimer); CAP.catch.settleTimer = null;
   CAP.hud.prevTop = null; CAP.hud.prevBot = null; CAP.hud.pendingAt = 0; CAP.hud.motionStart = 0; CAP.hud.tentative = {};
   CAP.hud.lastDoneAt = 0; CAP.hud.tentRetries = 0; CAP.hud.lastTryAt = 0;
@@ -1679,7 +1938,9 @@ function resetCaptureSigs() {
 }
 function resetCaptureAll() {
   resetCaptureSigs();
-  // 이전 세션의 OCR 이 응답을 멈춰 busy 가 남아 있어도 새 공유는 항상 깨끗하게 시작한다
+  // 이전 세션의 캡처 대기열·busy·OCR 이 남아 있어도 새 공유는 항상 깨끗하게 시작한다
+  while (CAP.ocrQueue.length) { const it = CAP.ocrQueue.shift(); try { if (it && it.canvas) { it.canvas.width = 0; it.canvas.height = 0; } } catch (e) {} }
+  CAP.queueBusy = false; CAP.queuePromise = null; CAP.queueCurrent = null;
   CAP.sessionId = (CAP.sessionId || 0) + 1;
   CAP.catch.busy = false; CAP.catch.busySince = 0;
   CAP.hud.busy = false; CAP.hud.busySince = 0; CAP.hud.promise = null;
@@ -1778,7 +2039,7 @@ function loopTick() {
 }
 
 function checkCatch(now) {
-  if (CAP.catch.busy) return;
+  // v1.4.0: OCR(대기열 처리)이 도는 동안에도 조과 창 감시는 멈추지 않는다 (CAP.catch.busy 로 막지 않음)
   const v = els.shareVideo;
   const sig = regionSignature(getRegion('catch'), 64);
   if (!sig) return;
@@ -1796,47 +2057,42 @@ function checkCatch(now) {
   if (popup) {
     CAP.catch.pendingAt = 0; CAP.catch.motionStart = 0;
     if (!CAP.catch.popupOpen) {
-      CAP.catch.popupOpen = true; CAP.catch.popupDone = false; CAP.catch.popupAt = now; CAP.catch.lastPopupFp = null; CAP.catch.pendingFp = null;
-      CAP.catch.popupSession = (CAP.catch.popupSession || 0) + 1; // 조과 창이 새로 열릴 때마다 번호를 붙인다 (중복 저장 방지용)
-      // 창이 뜨는 순간의 화면을 바로 떠 둔다 — 창이 곧 닫혀도 이 그림으로 읽는다
-      CAP.catch.snap = snapshotVideoFrame(v, CAP.catch.snap);
-      CAP.catch.popupSnap = !!CAP.catch.snap;
-      // 다음 확인 틱(150ms)을 기다리지 않고 확인 지연이 끝나는 대로 바로 읽는다
-      clearTimeout(CAP.catch.settleTimer);
-      CAP.catch.settleTimer = setTimeout(popupSettleTick, POPUP_SETTLE_MS);
-    }
-    if (!CAP.catch.popupDone) {
-      if (now - CAP.catch.popupAt < POPUP_SETTLE_MS) return; // 창이 나타나는 애니메이션을 잠깐 기다림
-      finishPopupCatch(); // 타이머가 실행되지 못한 경우의 예비 경로
-    } else {
-      // 창을 닫지 않고 다음 물고기 창이 이어서 뜨는 경우(바다 여러 바늘 등) → 이름·숫자 부분이 바뀌면 새 조과로 본다
-      // (닫히는 순간의 화면을 새 물고기로 착각하지 않도록 두 번 연속 같은 변화 + 버튼이 아직 보이는지 확인)
-      const fp = regionSignature(getRegion('catch'), 48);
-      // 조과 창이 막 뜬 직후(페이드인·글자 등장·OCR 직후)의 그림 변화는 새 조과가 아니므로 기준만 맞춘다
-      if (now < (CAP.catch.fpSettleUntil || 0)) {
-        if (fp) CAP.catch.lastPopupFp = fp;
-        CAP.catch.pendingFp = null;
+      // 같은 조과 팝업이 아주 잠깐(0.4초 안) 안 보였다가 다시 보인 것이면 새 캡처가 아니다 (영상 한 프레임 끊김 대비)
+      let flickerSame = false;
+      if (CAP.catch.lastSnapAt && now - CAP.catch.lastSnapAt < 400 && CAP.catch.lastSnapFp) {
+        try {
+          const fpNow = regionSignature(getRegion('catch'), 48);
+          if (fpNow && sigDiff(fpNow, CAP.catch.lastSnapFp) <= 8) flickerSame = true;
+        } catch (e) {}
+      }
+      CAP.catch.popupOpen = true; CAP.catch.popupDone = true; CAP.catch.popupAt = now; CAP.catch.pendingFp = null;
+      if (flickerSame) {
+        CAP.catch.fpSettleUntil = now + 300;
         return;
       }
-      if (fp && CAP.catch.lastPopupFp && sigDiff(fp, CAP.catch.lastPopupFp) > 8) {
-        if (CAP.catch.pendingFp && sigDiff(fp, CAP.catch.pendingFp) <= 8) {
-          CAP.catch.pendingFp = null;
-          if (detectCatchPopup(v)) {
-            CAP.catch.lastPopupFp = fp;
-            runCatchOcr(sig, snapshotVideoFrame(v, CAP.catch.snap), 'popup-next');
-          }
-        } else CAP.catch.pendingFp = fp;
-      } else CAP.catch.pendingFp = null;
+      // 감지 즉시 전체 프레임 캡처(<20ms) → ‘찰칵!’ 확인음·토스트 → 백그라운드 OCR 대기열로!
+      snapCatchNow(sig, 'popup', { chime: true });
+      return;
     }
+    // 창을 닫지 않고 다음 물고기 창이 이어서 뜨는 경우(바다 여러 바늘 등) → 이름·숫자 부분이 바뀌면 새 조과로 본다
+    // (닫히는 순간의 화면을 새 물고기로 착각하지 않도록 두 번 연속 같은 변화 + 버튼이 아직 보이는지 확인)
+    const fp = regionSignature(getRegion('catch'), 48);
+    // 조과 창이 막 뜬 직후(페이드인·글자 등장)의 그림 변화는 새 조과가 아니므로 기준만 맞춘다
+    if (now < (CAP.catch.fpSettleUntil || 0)) {
+      if (fp) CAP.catch.lastPopupFp = fp;
+      CAP.catch.pendingFp = null;
+      return;
+    }
+    if (fp && CAP.catch.lastPopupFp && sigDiff(fp, CAP.catch.lastPopupFp) > 8) {
+      if (CAP.catch.pendingFp && sigDiff(fp, CAP.catch.pendingFp) <= 8) {
+        CAP.catch.pendingFp = null;
+        if (detectCatchPopup(v)) {
+          CAP.catch.lastPopupFp = fp;
+          snapCatchNow(sig, 'popup-next', { chime: true });
+        }
+      } else CAP.catch.pendingFp = fp;
+    } else CAP.catch.pendingFp = null;
     return;
-  }
-  // 확인 지연 전에 팝업이 사라졌지만 그 순간 떠 둔 스냅샷에 조과 창이 찍혀 있으면 그걸로 한 번 읽는다
-  if (CAP.catch.popupOpen && !CAP.catch.popupDone && CAP.catch.popupSnap) {
-    clearTimeout(CAP.catch.settleTimer); CAP.catch.settleTimer = null;
-    CAP.catch.popupDone = true;
-    let snapOk = false;
-    try { snapOk = !!CAP.catch.snap && detectCatchPopup(CAP.catch.snap); } catch (e) {}
-    if (snapOk) { runCatchOcr(sig, CAP.catch.snap, 'popup-snap'); return; }
   }
   if (CAP.catch.popupOpen) {
     // 조과 창이 닫히는 순간의 변화는 조과가 아니므로 OCR 하지 않고 기준만 새로 잡는다
@@ -1857,8 +2113,12 @@ function checkCatch(now) {
     if (now - CAP.catch.motionStart > 3500 && now - CAP.catch.forcedAt > 2500) {
       CAP.catch.forcedAt = now; CAP.catch.motionStart = 0; CAP.catch.pendingAt = 0;
       let node = CAP.catch.mssnap; CAP.catch.mssnap = null;
-      try { if (!node || !detectCatchPopup(node)) node = snapshotVideoFrame(v, CAP.catch.snap) || node; } catch (e) {}
-      runCatchOcr(sig, node, 'motion-force');
+      let pop = false;
+      try {
+        if (node) pop = detectCatchPopup(node);
+        if (!node || !pop) { const fresh = snapshotVideoFrame(v, null); if (fresh) { releaseCanvas(node); node = fresh; pop = false; } }
+      } catch (e) {}
+      if (node) enqueueCatchSnap(sig, node, 'motion-force', { chime: pop });
     }
     return;
   }
@@ -1868,100 +2128,164 @@ function checkCatch(now) {
   if (CAP.catch.lastSig && sigDiff(sig, CAP.catch.lastSig) < Math.max(2, thr * 0.5)) { CAP.stats.skips++; return; }
   // 변화가 있던 동안의 화면에 조과 창이 찍혀 있으면 그 그림으로, 아니면 멈춘 현재 화면으로 읽는다
   const mss = CAP.catch.mssnap; CAP.catch.mssnap = null;
-  let node = snapshotVideoFrame(v, CAP.catch.snap);
-  try { if (mss && detectCatchPopup(mss)) node = mss; } catch (e) {}
-  runCatchOcr(sig, node, 'motion');
+  let node = null, pop = false;
+  try { if (mss && detectCatchPopup(mss)) { pop = true; node = mss; } } catch (e) {}
+  if (!node) { node = snapshotVideoFrame(v, null); if (mss) releaseCanvas(mss); }
+  if (node) enqueueCatchSnap(sig, node, 'motion', { chime: pop });
 }
 
-/* 조과 창이 확인 지연(POPUP_SETTLE_MS) 동안 열려 있으면 최신 화면으로 다시 뜬 뒤 OCR 을 시작한다.
-   그 사이에 창이 닫혔으면 열린 순간 떠 둔 스냅샷에 조과 창이 찍혀 있는지 확인해 그 그림으로 읽는다. */
-function finishPopupCatch() {
-  const c = CAP.catch;
-  if (!CAP.active || !c.popupOpen || c.popupDone || c.busy) return;
-  const v = els.shareVideo;
-  if (!v || !v.videoWidth) return;
-  c.popupDone = true;
-  let stillPopup = false;
-  try { stillPopup = detectCatchPopup(v); } catch (e) {}
-  if (stillPopup) {
-    const s = snapshotVideoFrame(v, c.snap);
-    if (s) c.popupSnap = true;
+/* --------------------------------------------------------------------------
+   9-a) 즉시 캡처(찰칵!) + 백그라운드 OCR 대기열 (v1.4.0)
+   - 조과 창이 감지되면 그 자리에서 전체 해상도 프레임을 재빨리 복사(<20ms)하고
+     바로 ‘찰칵!’ 확인음 + 토스트를 낸다. 사용자는 OCR을 기다리지 않고 곧바로
+     Spacebar로 창을 닫고 다음 낚시를 이어 간다.
+   - 캡처한 프레임은 CAP.ocrQueue 에 쌓아 두고 processCatchQueue() 가 하나씩
+     비동기로 읽어 메모장·통계·실시간 리포트를 갱신한다.
+   - 대기열이 비는 동안에도 checkCatch 는 같은 속도로 조과 창을 계속 감시한다.
+   -------------------------------------------------------------------------- */
+function releaseCanvas(cv) { try { if (cv) { cv.width = 0; cv.height = 0; } } catch (e) {} }
+
+function enqueueCatchSnap(sig, canvas, trigger, opts) {
+  opts = opts || {};
+  if (!canvas) return null;
+  const now = Date.now();
+  CAP.catch.popupSession = (CAP.catch.popupSession || 0) + 1; // 조과 창(캡처)마다 번호 — 중복 저장 방지용
+  const item = {
+    canvas,
+    capturedAt: now,
+    playTimeSec: CAP.sessionStart ? Math.max(0, Math.round((now - CAP.sessionStart) / 1000)) : null,
+    hud: { ...state.hud },
+    sig: sig || '',
+    trigger: trigger || 'popup',
+    popupSession: CAP.catch.popupSession,
+    chime: opts.chime !== false,
+  };
+  CAP.ocrQueue.push(item);
+  while (CAP.ocrQueue.length > SNAP_QUEUE_MAX) {
+    const old = CAP.ocrQueue.shift();
+    releaseCanvas(old && old.canvas);
+    logCapture('캡처 대기열이 가득 차 가장 오래된 캡처를 건너뛰었습니다.', 'warn');
+  }
+  const pending = CAP.ocrQueue.length + (CAP.queueCurrent ? 1 : 0);
+  if (item.chime) {
+    playSnapChime(); // OCR을 기다리지 않고 감지 즉시 ‘찰칵!’ (같은 음량·알림음 설정)
+    toast(`📸 캡처 완료! 창 닫으셔도 됩니다 (대기열 ${pending}건)`, 'ok', 1800);
+    logCapture(`📸 즉시 캡처(찰칵!) — ${trigger} · 대기열 ${pending}건`, 'ok');
   } else {
-    let snapOk = false;
-    try { snapOk = !!c.snap && detectCatchPopup(c.snap); } catch (e) {}
-    if (!snapOk) return; // 순간 스냅샷에도 조과 창이 없으면 다음 틱이 상태만 정리한다
+    logCapture(`📸 조과 화면 캡처 — ${trigger} · 대기열 ${pending}건`);
   }
-  if (!c.snap) return;
-  c.lastPopupFp = regionSignature(getRegion('catch'), 48, c.snap) || regionSignature(getRegion('catch'), 48);
-  c.fpSettleUntil = performance.now() + 300;
-  const sig = regionSignature(getRegion('catch'), 64) || c.lastSig || '';
-  runCatchOcr(sig, c.snap, 'popup');
-}
-function popupSettleTick() {
-  const c = CAP.catch;
-  c.settleTimer = null;
-  if (!CAP.active || !c.popupOpen || c.popupDone) return;
-  if (c.busy) return; // 앞 조과 OCR 중이면 다음 checkCatch 틱이 이어서 처리한다
-  finishPopupCatch();
+  try { renderCaptureStats(); } catch (e) {}
+  processCatchQueue();
+  return item;
 }
 
-async function runCatchOcr(sig, srcCanvas, trigger) {
-  if (CAP.catch.busy) return;
-  const sid = CAP.sessionId;
-  CAP.catch.busy = true; CAP.catch.busySince = performance.now(); CAP.catch.lastSig = sig; CAP.catch.lastAt = performance.now(); CAP.stats.ocr++;
-  const source = srcCanvas || els.shareVideo;
-  try {
-    await OCR.ensure();
-    if (sid !== CAP.sessionId) return;
-    const out = await recognizeCatch(source, getRegion('catch'));
-    if (sid !== CAP.sessionId) return;
-    const res = { text: out.text, confidence: out.confidence };
-    const parsed = out.parsed;
-    state.lastOcr = { kind: 'catch', text: res.text, parsed, confidence: res.confidence, at: Date.now(), pass: out.pass, trigger: trigger || '' };
-    renderLastOcr();
-    if (catchSaveable(out)) {
-      // 저장 직전 HUD(좌표·시간·날씨) 최신화 — HUD가 250ms 넘게 오래됐을 때만,
-      // 그리고 조과 순간의 화면(source)에 HUD 글자가 실제로 보일 때만 새로 읽는다.
-      // 실제 RF4 조과 창에서는 HUD가 어두운 배경에 완전히 가려져(거의 단색) OCR로 읽을 수 없으므로
-      // 이 확인 한 번으로 건너뛰어 ‘띠링~’과 기록이 HUD OCR을 기다리지 않게 한다 (속도).
-      if (!state.hud.readAt || Date.now() - state.hud.readAt > 250) {
-        let hudVisible = false;
-        try {
-          hudVisible = regionHasVisualText(getRegion('hudTop'), source) || regionHasVisualText(getRegion('hudBottom'), source);
-        } catch (e) { hudVisible = false; }
-        if (hudVisible) { try { await ensureFreshHudForCatch(); } catch (e) {} }
-      }
-      if (sid !== CAP.sessionId) return;
-      const rec = addAutoRecord(parsed);
-      if (rec) {
-        CAP.stats.saves++;
-        const snapNote = parsed.snapped ? ` (어종 보정: “${parsed.rawName}” → “${parsed.name}”)` : '';
-        const wTxt = rec.weightG != null ? fmtW(rec.weightG) : '무게 미인식(어종만 기록)';
-        logCapture(`기록 저장: ${rec.fish} ${wTxt}${rec.lengthCm != null ? ' · ' + rec.lengthCm + ' cm' : ''} · ${coordText(rec.x, rec.y)}${snapNote}`, 'ok');
-        toast(`자동 기록: ${rec.fish}${rec.weightG != null ? ' ' + fmtW(rec.weightG) : ''}${parsed.snapped ? ' · 어종 자동 보정' : ''}`, 'ok');
-        playCatchChime(); // 저장되면 짧은 ‘띠링~’ 알림음
-      } else {
-        logCapture('방금 저장한 조과와 같아 건너뛰었습니다.');
-      }
-    } else {
-      const miss = [];
-      if (!parsed.name || !isPlausibleFishName(parsed.name) || (/[가-힣]/.test(parsed.name) && !speciesConfident(parsed))) miss.push('어종');
-      if (parsed.weightG == null) miss.push('무게');
-      const preview = res.text ? `“${collapse(res.text).slice(0, 60)}”` : '(글자 없음)';
-      logCapture(`조과 창에서 ${miss.join('·') || '조과'}을(를) 읽지 못했어요: ${preview} — ‘화면 영역 맞추기’의 조과 상자와 OCR 테스트를 확인해 주세요.`);
-    }
-  } catch (err) { handleOcrError(err); }
-  finally {
-    if (sid === CAP.sessionId) {
-      CAP.catch.busy = false;
-      // OCR 이 끝난 지금(조과 창이 다 나타난 뒤)의 화면을 ‘다음 물고기’ 비교 기준으로 다시 잡는다
-      // (페이드인 중의 스냅샷과 비교해 같은 조과를 새 물고기로 다시 읽는 것을 막는다)
-      if (CAP.catch.popupOpen && CAP.catch.popupDone) {
-        try { const fpNow = regionSignature(getRegion('catch'), 48); if (fpNow) CAP.catch.lastPopupFp = fpNow; } catch (e) {}
-        CAP.catch.fpSettleUntil = performance.now() + 350;
-      }
-    }
+/* 지금 화면을 그대로 복사해 대기열에 넣는다 (조과 창 감지 순간 호출) */
+function snapCatchNow(sig, trigger, opts) {
+  const v = els.shareVideo;
+  const canvas = snapshotVideoFrame(v, null);
+  if (!canvas) return null;
+  const item = enqueueCatchSnap(sig, canvas, trigger, opts);
+  if (item) {
+    CAP.catch.lastSig = sig;
+    CAP.catch.lastAt = performance.now();
+    CAP.catch.lastSnapAt = performance.now();
+    CAP.catch.lastSnapFp = regionSignature(getRegion('catch'), 48, canvas) || null;
+    CAP.catch.lastPopupFp = CAP.catch.lastSnapFp;
+    CAP.catch.fpSettleUntil = performance.now() + 300;
   }
+  return item;
+}
+
+async function processCatchQueue() {
+  if (CAP.queueBusy) return CAP.queuePromise || Promise.resolve();
+  CAP.queueBusy = true;
+  const sid = CAP.sessionId;
+  CAP.queuePromise = (async () => {
+    while (CAP.ocrQueue.length) {
+      if (sid !== CAP.sessionId) break;
+      const item = CAP.ocrQueue.shift();
+      CAP.queueCurrent = item;
+      try {
+        await OCR.ensure();
+        if (sid !== CAP.sessionId) { releaseCanvas(item.canvas); continue; }
+        // 캡처 직후(0.35초 안)에 ‘같은’ 조과 창이 아직 화면에 떠 있으면 글자가 다 나타난 프레임으로 한 번 더 떠서 읽는다
+        // (사용자가 이미 창을 닫았으면 감지 순간의 스냅샷을 그대로 읽고,
+        //  그 사이 다음 물고기 창으로 바뀌었으면 섞이지 않도록 건드리지 않는다)
+        try {
+          const v = els.shareVideo;
+          if (CAP.active && item.trigger !== 'manual' && v && v.videoWidth && Date.now() - item.capturedAt < 350) {
+            if (detectCatchPopup(v)) {
+              const fpLive = regionSignature(getRegion('catch'), 48);
+              const fpSnap = regionSignature(getRegion('catch'), 48, item.canvas);
+              if (fpLive && fpSnap && sigDiff(fpLive, fpSnap) <= 8) {
+                const fresh = snapshotVideoFrame(v, item.canvas);
+                if (fresh) item.refreshed = true;
+              }
+            }
+          }
+        } catch (e) {}
+        CAP.stats.ocr++;
+        CAP.catch.busy = true; CAP.catch.busySince = performance.now();
+        const out = await recognizeCatch(item.canvas, getRegion('catch'));
+        if (sid !== CAP.sessionId) { releaseCanvas(item.canvas); continue; }
+        const res = { text: out.text, confidence: out.confidence };
+        const parsed = out.parsed;
+        state.lastOcr = { kind: 'catch', text: res.text, parsed, confidence: res.confidence, at: Date.now(), pass: out.pass, trigger: item.trigger || '', cacheHit: out.cacheHit || null };
+        renderLastOcr();
+        if (catchSaveable(out)) {
+          // 저장 직전 HUD 최신화 — 캡처 순간의 HUD 스냅샷이 오래됐고, 캡처 화면에 HUD 글자가 실제로 보일 때만
+          // (실제 RF4 조과 창은 HUD를 완전히 덮어 거의 단색 → 이 확인 한 번으로 건너뛰어 저장이 HUD OCR을 기다리지 않는다)
+          let hudForRec = item.hud || state.hud;
+          if (!hudForRec.readAt || Date.now() - hudForRec.readAt > 250) {
+            let hudVisible = false;
+            try {
+              hudVisible = regionHasVisualText(getRegion('hudTop'), item.canvas) || regionHasVisualText(getRegion('hudBottom'), item.canvas);
+            } catch (e) { hudVisible = false; }
+            if (hudVisible) { try { await ensureFreshHudForCatch(); } catch (e) {} hudForRec = { ...state.hud }; }
+          }
+          if (sid !== CAP.sessionId) { releaseCanvas(item.canvas); continue; }
+          const rec = addAutoRecord(parsed, { hud: hudForRec, playTimeSec: item.playTimeSec, popupSession: item.popupSession });
+          if (rec) {
+            CAP.stats.saves++;
+            const snapNote = parsed.snapped ? ` (어종 보정: “${parsed.rawName}” → “${parsed.name}”)` : '';
+            const wTxt = rec.weightG != null ? fmtW(rec.weightG) : '무게 미인식(어종만 기록)';
+            const cacheNote = out.cacheHit ? ` · ⚡ 이름 캐시 히트(${out.cacheHit})` : '';
+            logCapture(`기록 저장: ${rec.fish} ${wTxt}${rec.lengthCm != null ? ' · ' + rec.lengthCm + ' cm' : ''} · ${coordText(rec.x, rec.y)}${snapNote}${cacheNote}`, 'ok');
+            toast(`자동 기록: ${rec.fish}${rec.weightG != null ? ' ' + fmtW(rec.weightG) : ''}${parsed.snapped ? ' · 어종 자동 보정' : ''}`, 'ok');
+            playCatchChime(); // 저장되면 짧은 ‘띠링~’ 알림음
+          } else {
+            logCapture('방금 저장한 조과와 같아 건너뛰었습니다.');
+          }
+        } else {
+          const miss = [];
+          if (!parsed.name || !isPlausibleFishName(parsed.name) || (/[가-힣]/.test(parsed.name) && !speciesConfident(parsed))) miss.push('어종');
+          if (parsed.weightG == null) miss.push('무게');
+          const preview = res.text ? `“${collapse(res.text).slice(0, 60)}”` : '(글자 없음)';
+          logCapture(`조과 창에서 ${miss.join('·') || '조과'}을(를) 읽지 못했어요: ${preview} — ‘화면 영역 맞추기’의 조과 상자와 OCR 테스트를 확인해 주세요.`);
+        }
+      } catch (err) { handleOcrError(err); }
+      finally {
+        releaseCanvas(item.canvas);
+        CAP.catch.busy = false;
+        CAP.queueCurrent = null;
+        try { renderCaptureStats(); } catch (e) {}
+      }
+    }
+    if (sid !== CAP.sessionId) {
+      while (CAP.ocrQueue.length) { const it = CAP.ocrQueue.shift(); releaseCanvas(it && it.canvas); }
+    }
+  })();
+  try { await CAP.queuePromise; }
+  finally { CAP.queueBusy = false; CAP.queuePromise = null; CAP.catch.busy = false; CAP.queueCurrent = null; try { renderCaptureStats(); } catch (e) {} }
+}
+
+/* 이전 버전 호환용: 이미 떠 둔 캔버스(또는 현재 화면)를 대기열에 넣고 처리를 기다린다 */
+async function runCatchOcr(sig, srcCanvas, trigger) {
+  const canvas = srcCanvas || snapshotVideoFrame(els.shareVideo, null);
+  if (!canvas) return;
+  const isPop = /^popup/.test(String(trigger || ''));
+  enqueueCatchSnap(sig, canvas, trigger || 'popup', { chime: isPop });
+  try { await CAP.queuePromise; } catch (e) {}
 }
 
 function checkHud(now) {
@@ -2113,13 +2437,16 @@ function addAutoRecord(parsed, opts) {
     if (recent) return null;
     // 조과 창이 닫히지 않은 동안(같은 팝업 세션) 같은 무게를 다시 읽으면 시간이 조금 지나도 중복으로 본다
     const ls = CAP.catch.lastSaved;
-    if (ls && ls.popupSession && ls.popupSession === CAP.catch.popupSession && parsed.weightG != null && ls.weightG != null
+    const ps = opts.popupSession != null ? opts.popupSession : (CAP.catch.popupSession || 0);
+    if (ls && ls.popupSession && ls.popupSession === ps && parsed.weightG != null && ls.weightG != null
         && sameWeight(ls.weightG, parsed.weightG) && now - ls.at < 30000) return null;
   }
-  const h = state.hud;
+  // opts.hud / opts.playTimeSec: 캡처 순간의 HUD·플레이 시간 스냅샷 (대기열 처리 중에 화면이 바뀌어도 그 순간 값으로 기록)
+  const h = opts.hud || state.hud;
   const placeWb = waterbodyByName(state.settings.map);
   // 플레이 시간 = 이번 화면 공유(또는 F12 스샷 폴더 감시)를 시작한 뒤 흐른 시간(초)
-  const playTimeSec = CAP.sessionStart ? Math.max(0, Math.round((now - CAP.sessionStart) / 1000)) : null;
+  const playTimeSec = opts.playTimeSec != null ? opts.playTimeSec
+    : (CAP.sessionStart ? Math.max(0, Math.round((now - CAP.sessionStart) / 1000)) : null);
   const rec = {
     fish: parsed.name, weightG: parsed.weightG, lengthCm: parsed.lengthCm, playTimeSec,
     x: h.x, y: h.y, direction: h.direction, gameTime: h.clock, temp: h.temp, wind: h.wind, weather: h.weather,
@@ -2128,7 +2455,7 @@ function addAutoRecord(parsed, opts) {
     source: 'auto',
   };
   const saved = addRecord(rec, true);
-  if (saved && !opts.unique) CAP.catch.lastSaved = { weightG: parsed.weightG, popupSession: CAP.catch.popupSession || 0, at: now };
+  if (saved && !opts.unique) CAP.catch.lastSaved = { weightG: parsed.weightG, popupSession: opts.popupSession != null ? opts.popupSession : (CAP.catch.popupSession || 0), at: now };
   return saved;
 }
 
@@ -2148,7 +2475,7 @@ async function readNow() {
     const cr = { text: cout.text, confidence: cout.confidence };
     const cp = cout.parsed;
     state.lastOcr = {
-      kind: 'catch', text: cr.text, parsed: cp, confidence: cr.confidence, at: Date.now(), pass: cout.pass,
+      kind: 'catch', text: cr.text, parsed: cp, confidence: cr.confidence, at: Date.now(), pass: cout.pass, cacheHit: cout.cacheHit || null,
       hud: { coord: hp.coord, direction: state.hud.direction, clock: hp.clock, temp: hp.temp, wind: hp.wind, weather: hp.weather },
     };
     renderLastOcr();
@@ -2421,7 +2748,7 @@ async function processShot(entry) {
     const parsed = out.parsed;
     state.lastOcr = {
       kind: 'catch', text: out.text, parsed, confidence: out.confidence, at: Date.now(), pass: out.pass,
-      trigger: 'f12-shot', file: name,
+      trigger: 'f12-shot', file: name, cacheHit: out.cacheHit || null,
       hud: { coord: hp.coord, direction: state.hud.direction, clock: hp.clock, temp: hp.temp, wind: hp.wind, weather: hp.weather },
     };
     renderLastOcr();
@@ -2524,8 +2851,9 @@ function renderCaptureStats() {
     els.pillShare.textContent = (CAP.mode === 'demo' ? '데모 화면 공유 중 · ' : '화면 공유 중 · ') + CAP.frameInfo;
   }
   const s = CAP.stats;
+  const qN = CAP.ocrQueue.length + (CAP.queueCurrent ? 1 : 0);
   const modeTxt = state.settings.lowSpec ? '저사양 모드 · 조과 5fps · HUD 3초' : '일반 모드 · 조과 0.15초 확인 · HUD 1초';
-  els.captureStats.innerHTML = `${CAP.mode === 'demo' ? '데모' : '화면'} ${CAP.frameInfo || '—'} · ${modeTxt}<br>확인 ${s.checks}회 · OCR ${s.ocr + s.hudOcr}회(조과 ${s.ocr} · HUD ${s.hudOcr}) · 건너뜀 ${s.skips} · 저장 ${s.saves}`;
+  els.captureStats.innerHTML = `${CAP.mode === 'demo' ? '데모' : '화면'} ${CAP.frameInfo || '—'} · ${modeTxt}<br>확인 ${s.checks}회 · OCR ${s.ocr + s.hudOcr}회(조과 ${s.ocr} · HUD ${s.hudOcr}) · 건너뜀 ${s.skips} · 저장 ${s.saves}${qN ? ` · <b>📸 캡처 대기열 ${qN}건 처리 중…</b>` : ''}`;
 }
 
 /* 인식 모드 전환: 'auto' = 📺 자동 인식(화면 공유) · 'manual' = 📸 수동 인식(F12 스샷 폴더).
