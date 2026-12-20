@@ -1,0 +1,14 @@
+# RF4 조과 기록기 — Cloudflare Workers 배포 설정
+# 사용법 (rf4-catch-logger 폴더에서):
+#   npx wrangler login
+#   npx wrangler deploy
+# 배포되면 https://<name>.<계정>.workers.dev 주소가 나옵니다. (HTTPS라 화면 공유가 바로 됩니다)
+
+name = "rf4-catch-logger"
+main = "worker.js"
+compatibility_date = "2025-09-01"
+
+[assets]
+directory = "."
+binding = "ASSETS"
+not_found_handling = "404-page"

@@ -1,0 +1,371 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>RF4 조과 기록기</title>
+<meta name="description" content="러시안 피싱 4 게임 화면을 읽어 물고기 조과(어종·무게·길이·좌표·방향·시간·기온·바람·날씨)를 자동으로 기록하는 브라우저 앱">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230c1b22'/%3E%3Cellipse cx='16' cy='15' rx='7' ry='10' fill='%23f6b542'/%3E%3Cpath d='M9 15a7 10 0 0 0 14 0z' fill='%23f3f1e6'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <span class="bobber" aria-hidden="true"></span>
+    <div class="brand-text">
+      <h1>RF4 조과 기록기</h1>
+      <p>러시안 피싱 4 · 화면 속 조과를 읽어 수첩처럼 쌓아 주는 브라우저 도구</p>
+    </div>
+  </div>
+  <div class="top-status" aria-live="polite">
+    <span id="pillShare" class="pill">화면 공유 꺼짐</span>
+    <span id="pillOcr" class="pill">OCR 대기</span>
+    <span id="pillCount" class="pill">기록 0건</span>
+  </div>
+  <div class="top-actions">
+    <button id="btnOpenCalib" type="button" class="btn ghost">⚙ 화면 영역 맞추기</button>
+    <button id="btnOpenHelp" type="button" class="btn ghost">사용법</button>
+  </div>
+</header>
+
+<main class="layout">
+  <!-- ================= 왼쪽: 지도 · 기록 · 통계 ================= -->
+  <div class="col-left">
+
+    <section class="card map-card" aria-labelledby="mapTitle">
+      <div class="card-head">
+        <div>
+          <h2 id="mapTitle">스팟 지도</h2>
+          <p class="sub">노란 점 = 현재 위치 · 점 크기 = 무게 · 휠로 확대, 드래그로 이동, 점을 누르면 기록 선택</p>
+        </div>
+        <div class="map-tools">
+          <select id="mapFilter" aria-label="지도에 표시할 장소">
+            <option value="">모든 장소</option>
+          </select>
+          <button id="mapZoomIn" type="button" class="icon-btn" title="확대" aria-label="지도 확대">＋</button>
+          <button id="mapZoomOut" type="button" class="icon-btn" title="축소" aria-label="지도 축소">－</button>
+          <button id="mapFit" type="button" class="icon-btn" title="전체 보기" aria-label="지도 전체 보기">⤢</button>
+        </div>
+      </div>
+      <div class="map-wrap" id="mapWrap">
+        <canvas id="mapCanvas" aria-label="조과 좌표 지도"></canvas>
+        <div id="mapTip" class="map-tip" hidden></div>
+        <div id="mapLegend" class="map-legend"></div>
+        <div id="mapHud" class="map-hud">현재 위치 —</div>
+        <div id="mapEmpty" class="map-empty">아직 그릴 조과가 없어요.<br>물고기를 잡거나 기록을 추가하면 좌표에 점이 찍힙니다.</div>
+      </div>
+    </section>
+
+    <section class="card records-card" aria-labelledby="recordsTitle">
+      <div class="card-head wrap-head">
+        <div>
+          <h2 id="recordsTitle">조과 기록</h2>
+          <p class="sub">행을 누르면 지도에서 위치를 보여 줍니다 · 행의 ✎ 로 수정, ✕ 로 삭제</p>
+        </div>
+        <div class="record-actions">
+          <button id="btnExportCsv" type="button" class="btn">CSV 내보내기</button>
+          <button id="btnExportJson" type="button" class="btn">JSON 내보내기</button>
+          <button id="btnImportJson" type="button" class="btn ghost">JSON 가져오기</button>
+          <input type="file" id="importFile" accept=".json,application/json" hidden>
+        </div>
+      </div>
+      <div class="filters">
+        <input id="fSearch" type="search" placeholder="어종 · 메모 · 장소 검색" aria-label="검색">
+        <select id="fSpecies" aria-label="어종 필터"><option value="">모든 어종</option></select>
+        <select id="fSpot" aria-label="스팟 필터"><option value="">모든 스팟</option></select>
+        <select id="fWeather" aria-label="날씨 필터"><option value="">모든 날씨</option></select>
+        <select id="fSort" aria-label="정렬">
+          <option value="newest">최신순</option>
+          <option value="oldest">오래된 순</option>
+          <option value="weightDesc">무게 큰 순</option>
+          <option value="weightAsc">무게 작은 순</option>
+          <option value="lengthDesc">길이 긴 순</option>
+          <option value="fish">어종 이름순</option>
+        </select>
+      </div>
+      <div class="table-wrap">
+        <table id="recordsTable">
+          <thead>
+            <tr>
+              <th>시각</th>
+              <th>어종</th>
+              <th class="num">무게</th>
+              <th class="num">길이</th>
+              <th>좌표</th>
+              <th>방향</th>
+              <th>게임 시간</th>
+              <th>날씨 · 기온 · 바람</th>
+              <th>메모</th>
+              <th><span class="sr-only">관리</span></th>
+            </tr>
+          </thead>
+          <tbody id="recordsBody"></tbody>
+        </table>
+        <div id="recordsEmpty" class="empty-state" hidden></div>
+      </div>
+      <div class="table-foot">
+        <span id="tableCount" class="muted"></span>
+        <button id="btnClearAll" type="button" class="link danger">전체 삭제</button>
+      </div>
+    </section>
+
+    <section class="card stats-card" aria-labelledby="statsTitle">
+      <div class="card-head">
+        <div>
+          <h2 id="statsTitle">요약 통계</h2>
+          <p class="sub">위 필터가 통계에도 적용됩니다 · 어종/스팟 줄을 누르면 필터로 좁혀 줍니다</p>
+        </div>
+      </div>
+      <div class="stat-chips" id="statChips"></div>
+      <div class="stats-grid">
+        <div class="stat-block">
+          <h3>어종별 조과 · 최대 무게</h3>
+          <div id="statSpecies" class="bar-list"></div>
+        </div>
+        <div class="stat-block">
+          <h3>스팟별 조과</h3>
+          <div id="statSpots" class="bar-list"></div>
+        </div>
+      </div>
+    </section>
+
+  </div>
+
+  <!-- ================= 오른쪽: 자동 기록 · 입력 폼 ================= -->
+  <aside class="col-right">
+
+    <section class="card capture-card" aria-labelledby="captureTitle">
+      <div class="card-head">
+        <h2 id="captureTitle">자동 기록</h2>
+        <span id="captureDot" class="rec-dot" title="자동 기록 꺼짐"></span>
+      </div>
+
+      <button id="btnShare" type="button" class="btn big pri">📺 게임 화면 공유 시작</button>
+      <button id="btnDemo" type="button" class="btn big ghost">🎬 데모 화면으로 연습하기</button>
+
+      <p class="help">
+        <b>게임 화면 공유 시작</b>을 누르면 공유할 창을 고르는 창이 뜹니다.
+        <b>창</b> 탭에서 <b>Russian Fishing 4</b>를 고르세요.
+        화면 영상은 이 브라우저 밖으로 나가지 않고, 글자만 읽어 이 컴퓨터에 저장합니다.
+      </p>
+
+      <div class="capture-stats" id="captureStats">아직 화면을 공유하지 않았습니다.</div>
+
+      <div class="setting-row">
+        <label class="switch">
+          <input type="checkbox" id="chkLowSpec">
+          <span class="slider"></span>
+          <span class="switch-label">저사양 모드</span>
+        </label>
+        <small>조과 창은 초당 5장만 확인 · HUD는 3초마다 · 글자가 바뀐 칸만 OCR</small>
+      </div>
+
+      <div class="setting-grid">
+        <label class="range-label">
+          <span>변화 감지 민감도 <b id="sensVal">8</b></span>
+          <input type="range" id="rngSens" min="2" max="30" step="1" value="8">
+          <small>작을수록 예민하게 감지 (기본 8)</small>
+        </label>
+        <label>
+          <span>OCR 언어</span>
+          <select id="selLang">
+            <option value="kor+eng">한국어 + English</option>
+            <option value="eng">English 전용 (더 빠름)</option>
+          </select>
+        </label>
+      </div>
+
+      <div class="hud-current">
+        <div class="hud-title">지금 읽은 HUD <span id="hudAge" class="muted">—</span></div>
+        <div class="hud-chips" id="hudChips"></div>
+      </div>
+
+      <details class="manual-hud">
+        <summary>현재 위치 · 방향 직접 입력 (HUD 보정)</summary>
+        <form id="hudForm" class="mini-form">
+          <label>X <input id="hudX" type="number" step="any"></label>
+          <label>Y <input id="hudY" type="number" step="any"></label>
+          <label>방향(°) <input id="hudDir" type="number" min="0" max="359" step="1"></label>
+          <label>시간 <input id="hudClock" type="text" placeholder="14:30" maxlength="5"></label>
+          <label>기온 <input id="hudTemp" type="number" step="0.1"></label>
+          <label>바람 <input id="hudWind" type="number" step="0.1" min="0"></label>
+          <label>날씨 <select id="hudWeather"></select></label>
+          <button type="submit" class="btn pri small">적용</button>
+        </form>
+        <label class="check-line"><input type="checkbox" id="chkCompass" checked> 나침반 영역에서 방향 자동 읽기 (파란 N · 빨간 S 색상 분석)</label>
+      </details>
+
+      <div class="last-ocr" id="lastOcrBox">
+        <div class="hud-title">마지막 인식</div>
+        <div id="lastOcrText" class="muted">아직 없음</div>
+        <div id="lastOcrParsed" class="last-ocr-parsed"></div>
+        <div class="last-ocr-actions">
+          <button id="btnAddFromOcr" type="button" class="btn small" disabled>인식 결과를 폼에 채우기</button>
+          <button id="btnReadNow" type="button" class="btn small ghost">지금 화면 한 번 읽기</button>
+        </div>
+        <pre id="lastOcrRaw" class="raw" hidden></pre>
+      </div>
+
+      <div class="capture-log" id="captureLog" aria-live="polite"></div>
+    </section>
+
+    <section class="card form-card" aria-labelledby="formTitle">
+      <div class="card-head">
+        <h2 id="formTitle">기록 추가</h2>
+        <button id="btnCancelEdit" type="button" class="btn small ghost" hidden>수정 취소</button>
+      </div>
+      <form id="recordForm" class="record-form" autocomplete="off">
+        <div class="row">
+          <label>어종 *
+            <input id="rfFish" required list="fishList" placeholder="예: 비늘 잉어" autocomplete="off">
+            <div id="fishHint" class="fish-hint" aria-live="polite"></div>
+          </label>
+          <label>장소<input id="rfMap" list="mapList" placeholder="예: 모스크바 강"></label>
+        </div>
+        <datalist id="fishList"></datalist>
+        <datalist id="mapList"></datalist>
+        <div class="row">
+          <label>무게 *
+            <div class="unit-input">
+              <input id="rfWeight" type="number" step="any" min="0" required placeholder="0">
+              <select id="rfWeightUnit"><option value="g">g</option><option value="kg">kg</option></select>
+            </div>
+          </label>
+          <label>길이 (cm)<input id="rfLength" type="number" step="0.1" min="0"></label>
+        </div>
+        <div class="row three">
+          <label>X 좌표<input id="rfX" type="number" step="any"></label>
+          <label>Y 좌표<input id="rfY" type="number" step="any"></label>
+          <label>방향 (°)<input id="rfDir" type="number" step="1" min="0" max="359"></label>
+        </div>
+        <div class="row three">
+          <label>게임 시간<input id="rfTime" type="text" placeholder="14:30" maxlength="5"></label>
+          <label>기온 (°C)<input id="rfTemp" type="number" step="0.1"></label>
+          <label>바람 (m/s)<input id="rfWind" type="number" step="0.1" min="0"></label>
+        </div>
+        <div class="row">
+          <label>날씨<select id="rfWeather"></select></label>
+          <label>낚시 종류
+            <select id="rfTackle">
+              <option value="">선택 안 함</option>
+              <option value="스피닝">스피닝</option>
+              <option value="바텀">바텀</option>
+              <option value="텔레스코픽">텔레스코픽</option>
+            </select>
+          </label>
+        </div>
+        <label>메모<input id="rfMemo" maxlength="200" placeholder="채비 · 미끼 · 포인트 메모 (자동 기록에도 함께 저장됩니다)"></label>
+        <div class="form-actions">
+          <button type="submit" id="rfSubmit" class="btn pri">기록 저장</button>
+          <button type="button" id="btnFillHud" class="btn ghost">현재 HUD 값 채우기</button>
+          <button type="reset" id="rfReset" class="btn ghost">입력 비우기</button>
+        </div>
+      </form>
+    </section>
+
+  </aside>
+</main>
+
+<footer class="footer">
+  모든 기록은 이 브라우저의 <code>localStorage</code>에만 저장됩니다 · 공유한 화면 영상은 어디에도 업로드되지 않습니다 ·
+  <span id="storageInfo"></span>
+</footer>
+
+<!-- ================= 화면 캘리브레이션 대화상자 ================= -->
+<dialog id="calibDlg" class="modal calib-modal" aria-labelledby="calibTitle">
+  <div class="modal-head">
+    <div>
+      <h2 id="calibTitle">화면 영역 맞추기 (캘리브레이션)</h2>
+      <p class="sub" id="calibFrameInfo">화면 공유를 시작하면 실제 게임 화면이 여기에 나타납니다. 상자를 드래그해 옮기고, 모서리·변 손잡이로 크기를 조절하세요.</p>
+    </div>
+    <button id="calibClose" type="button" class="icon-btn" aria-label="닫기">✕</button>
+  </div>
+  <div class="calib-layout">
+    <div class="calib-stage-wrap">
+      <div id="calibStage" class="calib-stage">
+        <canvas id="calibBg" class="calib-bg" width="1280" height="720"></canvas>
+        <div id="calibEmpty" class="calib-empty">
+          <b>아직 화면이 없습니다</b>
+          <span>게임 화면 공유를 시작하거나 <em>샘플 화면으로 테스트</em>를 눌러 상자 위치를 잡아 보세요.</span>
+        </div>
+        <!-- crop boxes are created by app.js -->
+      </div>
+    </div>
+    <aside class="calib-side">
+      <div class="calib-block">
+        <h3>빠른 배치 프리셋</h3>
+        <div class="calib-row">
+          <select id="calibPreset" aria-label="해상도 프리셋">
+            <option value="1920x1080">1920×1080 (FHD) 기본</option>
+            <option value="2560x1440">2560×1440 (QHD) 기본</option>
+            <option value="3840x2160">3840×2160 (4K UHD) 기본</option>
+            <option value="16:10">16:10 (1920×1200 · 2560×1600)</option>
+            <option value="ultrawide">21:9 울트라와이드 기본</option>
+            <option value="custom">직접 조정한 값</option>
+          </select>
+          <button id="calibApplyPreset" type="button" class="btn small pri">프리셋 적용</button>
+        </div>
+        <p class="muted small-note">RF4 기본 UI 배치 기준입니다. 게임 내 ‘화면(UI) 크기’ 설정이 다르면 상자를 직접 끌어 맞추세요.</p>
+      </div>
+      <div class="calib-block">
+        <h3>영역 좌표 (%)</h3>
+        <div id="calibFields" class="calib-fields"></div>
+      </div>
+      <div class="calib-block">
+        <div class="calib-btn-grid">
+          <button id="calibRefresh" type="button" class="btn small">현재 화면 새로고침</button>
+          <button id="calibSample" type="button" class="btn small">샘플 화면으로 테스트</button>
+          <button id="calibOcrTest" type="button" class="btn small pri">이 영역으로 OCR 테스트</button>
+          <button id="calibReset" type="button" class="btn small ghost">기본값으로</button>
+        </div>
+      </div>
+      <div class="calib-block">
+        <h3>OCR 테스트 결과</h3>
+        <div id="calibResult" class="calib-result"><span class="muted">아직 테스트하지 않았습니다.</span></div>
+      </div>
+      <p class="muted small-note">※ ‘저장하고 닫기’를 눌러야 적용됩니다. ESC로 닫으면 변경이 취소됩니다.</p>
+      <div class="calib-foot">
+        <button id="calibSave" type="button" class="btn pri">저장하고 닫기</button>
+      </div>
+    </aside>
+  </div>
+</dialog>
+
+<!-- ================= 사용법 대화상자 ================= -->
+<dialog id="helpDlg" class="modal help-modal" aria-labelledby="helpTitle">
+  <div class="modal-head">
+    <h2 id="helpTitle">사용법</h2>
+    <button id="helpClose" type="button" class="icon-btn" aria-label="닫기">✕</button>
+  </div>
+  <div class="help-body">
+    <ol class="help-steps">
+      <li><b>여는 방법</b> — 이 폴더를 로컬 서버로 열거나 Cloudflare Workers에 올려 HTTPS 주소로 엽니다. (README의 ‘PC에서 실행하기’ 참고) Chrome 또는 Edge 최신 버전을 권장합니다.</li>
+      <li><b>화면 공유</b> — <b>게임 화면 공유 시작</b>을 누르고, 뜨는 창에서 <b>창</b> 탭 → <b>Russian Fishing 4</b>를 고릅니다. 브라우저 탭을 다른 곳으로 전환하면 게임 화면이 가려지므로, 화면 공유 중에는 이 기록기를 <b>다른 모니터</b>에 두거나 게임을 창 모드로 작게 두는 걸 권장합니다. (탭을 그대로 공유해도 됩니다.)</li>
+      <li><b>영역 맞추기</b> — <b>화면 영역 맞추기</b>에서 상자 4개(조과 팝업, 상단 HUD, 좌표, 나침반)를 실제 게임 UI에 맞춥니다. 해상도 프리셋을 먼저 적용하고 미세 조정하세요. <b>이 영역으로 OCR 테스트</b>로 글자가 제대로 읽히는지 바로 확인할 수 있습니다.</li>
+      <li><b>낚시하기</b> — 이제 게임에서 낚시만 하면 됩니다. 조과 창(어종·무게·길이)이 뜨면 글자가 바뀐 것을 감지해 한 번만 읽고, 그때의 좌표·방향·시간·기온·바람·날씨와 함께 저장합니다.</li>
+      <li><b>고치기</b> — 잘못 읽힌 값은 표의 ✎로 수정하거나, ‘마지막 인식’의 <b>인식 결과를 폼에 채우기</b>로 고쳐 저장하세요. 방향은 나침반 색상으로 자동 계산되지만, 잘 안 되면 <b>현재 위치·방향 직접 입력</b>에서 넣을 수 있습니다.</li>
+    </ol>
+    <h3>알아두세요</h3>
+    <ul class="help-list">
+      <li><b>어종 이름 자동 보정</b> — 한국어 어종 사전(kr.rf4-stat.com 기준 252종)이 들어 있어, OCR이 ‘봉어’처럼 살짝 잘못 읽어도 ‘붕어’처럼 사전의 정확한 어종 이름으로 자동 보정합니다. 직접 입력할 때도 비슷한 어종을 추천하고, 저장할 때 사전 이름으로 맞춰 줍니다.</li>
+      <li>모든 기록은 이 브라우저(<code>localStorage</code>)에만 저장됩니다. 시크릿 창은 닫으면 사라지고, 브라우저 데이터를 지워도 사라집니다. 가끔 <b>JSON 내보내기</b>로 백업하세요. 다른 PC에서는 JSON 가져오기로 옮길 수 있습니다.</li>
+      <li>OCR 엔진(Tesseract.js)과 한국어·영어 글자 데이터는 첫 사용 때 인터넷(CDN)에서 받아옵니다. 처음 준비에 20~60초 걸릴 수 있습니다.</li>
+      <li>날씨는 RF4에서 주로 아이콘으로 표시되어 글자 인식이 안 될 수 있습니다. 이때는 폼이나 HUD 보정에서 직접 고르세요.</li>
+      <li>저사양 모드에서는 조과 창만 초당 5장, HUD는 3초에 한 번 확인하고, 글자가 바뀐 칸만 OCR을 돌려 CPU·메모리 사용을 줄입니다.</li>
+      <li>무료로 쓰는 도구이며, 게임의 이용 약관을 확인한 뒤 사용하세요. 화면 읽기는 게임 조작에 영향을 주지 않습니다.</li>
+    </ul>
+  </div>
+  <div class="calib-foot pad">
+    <button id="helpOk" type="button" class="btn pri">확인</button>
+  </div>
+</dialog>
+
+<div id="toasts" class="toasts" aria-live="polite" aria-atomic="false"></div>
+<video id="shareVideo" class="share-video" autoplay muted playsinline aria-hidden="true"></video>
+
+<script src="species-ko.js" defer></script>
+<script src="app.js" defer></script>
+</body>
+</html>

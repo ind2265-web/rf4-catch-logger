@@ -1,0 +1,8 @@
+# Cloudflare Workers 정적 자산으로 공개하지 않을 파일들
+worker.js
+wrangler.toml
+README.md
+.assetsignore
+.gitignore
+.wrangler
+start-server.bat
