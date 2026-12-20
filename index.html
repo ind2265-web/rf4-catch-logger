@@ -14,7 +14,17 @@
 <!-- ================= 상단: 히어로 바 (게임 화면 공유 시작) ================= -->
 <header class="topbar np-topbar hero-topbar">
   <div class="hero-bar">
-    <button id="btnShare" type="button" class="btn pri hero-share" title="게임 화면을 공유하면 조과(어종·무게·길이)와 HUD를 자동으로 읽어 메모장과 리포트에 기록합니다">📺 게임 화면 공유 시작</button>
+    <div class="hero-left">
+      <div class="rec-mode" role="tablist" aria-label="인식 모드 선택">
+        <button id="modeAuto" type="button" class="rec-mode-btn" role="tab" aria-selected="true" data-mode="auto" title="게임 화면을 공유해 조과 창과 HUD를 자동으로 읽습니다">📺 자동 인식 <span class="rm-sub">(화면 공유)</span></button>
+        <button id="modeManual" type="button" class="rec-mode-btn" role="tab" aria-selected="false" data-mode="manual" title="RF4에서 F12로 찍어 저장한 스샷 폴더를 감시해 새 스크린샷을 자동으로 읽습니다">📸 수동 인식 <span class="rm-sub">(F12 스샷)</span></button>
+      </div>
+      <div class="hero-main-btns">
+        <button id="btnShare" type="button" class="btn pri hero-share" title="게임 화면을 공유하면 조과(어종·무게·길이)와 HUD를 자동으로 읽어 메모장과 리포트에 기록합니다">📺 게임 화면 공유 시작</button>
+        <button id="btnOpenShot" type="button" class="btn ghost shot-open" title="폴더 감시 없이도 스크린샷 PNG/JPG/WEBP 파일을 직접 골라 인식합니다 (여러 장 선택 가능)" hidden>🖼 스샷 파일 직접 열기</button>
+        <input type="file" id="shotFile" accept="image/png,image/jpeg,image/webp,image/*" multiple hidden>
+      </div>
+    </div>
     <button id="btnSound" type="button" class="btn sound-toggle" aria-pressed="true" title="조과가 자동 기록될 때 ‘띠링~’ 알림음이 납니다 (누르면 끄기)">🔔 알림음 켜짐</button>
     <div class="sound-vol" id="soundVolWrap" title="알림음 음량 (0~100%) — 슬라이더를 움직이면 미리 소리를 들어볼 수 있습니다">
       <label for="rngSoundVol">🔊 음량</label>
@@ -251,9 +261,9 @@
       <button id="btnDemo" type="button" class="btn big ghost">🎬 데모 화면으로 연습하기</button>
 
       <p class="help">
-        <b>게임 화면 공유 시작</b>을 누르면 공유할 창을 고르는 창이 뜹니다.
-        <b>창</b> 탭에서 <b>Russian Fishing 4</b>를 고르세요.
-        화면 영상은 이 브라우저 밖으로 나가지 않고, 글자만 읽어 이 컴퓨터에 저장합니다.
+        맨 위 <b>인식 모드</b>에서 <b>📺 자동 인식 (화면 공유)</b>과 <b>📸 수동 인식 (F12 스샷)</b> 중 하나를 고릅니다.<br>
+        · <b>자동 인식</b> — <b>게임 화면 공유 시작</b>을 누르면 공유할 창을 고르는 창이 뜹니다. <b>창</b> 탭에서 <b>Russian Fishing 4</b>를 고르세요. 화면 영상은 이 브라우저 밖으로 나가지 않고, 글자만 읽어 이 컴퓨터에 저장합니다.<br>
+        · <b>수동 인식</b> — <b>F12 스샷 폴더 감시 시작</b>을 누르고 RF4 스크린샷 폴더(예: <code>문서\Russian Fishing 4\Screenshots</code>)를 고르세요. 감시를 시작한 순간 폴더에 있던 기존 스샷은 건너뛰고, 그 뒤에 F12로 새로 찍혀 저장되는 스샷(PNG·JPG·WEBP)만 자동으로 읽습니다. <b>🖼 스샷 파일 직접 열기</b>로 파일을 골라 인식할 수도 있습니다.
       </p>
 
       <div class="capture-stats" id="captureStats">아직 화면을 공유하지 않았습니다.</div>
@@ -430,7 +440,9 @@
   <div class="help-body">
     <ol class="help-steps">
       <li><b>여는 방법</b> — 이 폴더를 로컬 서버로 열거나 Cloudflare Workers에 올려 HTTPS 주소로 엽니다. (README의 ‘PC에서 실행하기’ 참고) Chrome 또는 Edge 최신 버전을 권장합니다.</li>
-      <li><b>화면 공유</b> — 상단의 <b>게임 화면 공유 시작</b>을 누르고, 뜨는 창에서 <b>창</b> 탭 → <b>Russian Fishing 4</b>를 고릅니다. 화면 영상은 브라우저 밖으로 나가지 않고, 글자만 읽어 이 컴퓨터에 저장합니다.</li>
+      <li><b>인식 모드 선택</b> — 상단 맨 위에서 <b>📺 자동 인식 (화면 공유)</b>과 <b>📸 수동 인식 (F12 스샷)</b> 중 하나를 고릅니다. 모드를 바꾸면 진행 중이던 화면 공유·폴더 감시는 깨끗하게 먼저 멈춥니다.</li>
+      <li><b>자동 인식 — 화면 공유</b> — 상단의 <b>📺 게임 화면 공유 시작</b>을 누르고, 뜨는 창에서 <b>창</b> 탭 → <b>Russian Fishing 4</b>를 고릅니다. 화면 영상은 브라우저 밖으로 나가지 않고, 글자만 읽어 이 컴퓨터에 저장합니다.</li>
+      <li><b>수동 인식 — F12 스샷 폴더</b> — <b>📸 수동 인식 (F12 스샷)</b>을 누르면 큰 버튼이 <b>📁 F12 스샷 폴더 감시 시작</b>으로 바뀝니다. 누르고 RF4 스크린샷 폴더(예: <code>문서\Russian Fishing 4\Screenshots</code>)를 고르세요. 감시를 시작한 순간 폴더에 이미 있던 기존 스샷은 건너뛰고, 그 뒤 게임에서 <b>F12</b>로 새로 찍혀 저장되는 스크린샷(PNG·JPG·WEBP)만 자동으로 읽어 조과·좌표·게임 시간·날씨를 기록하고 ‘띠링~’ 알림음을 냅니다. 폴더 선택이 어렵거나 한 장만 읽고 싶으면 <b>🖼 스샷 파일 직접 열기</b>로 파일을 고르세요. 물고기가 없는 스샷은 ‘새 스샷에서 물고기를 찾지 못했어요’ 로그만 남기고 감시를 계속합니다.</li>
       <li><b>영역 맞추기</b> — 상단 바(수역 선택 옆)의 <b>🖥 해상도</b> 드롭다운에서 게임 화면 해상도 프리셋(4K·QHD·FHD·16:10·21:9)을 고르면 인식 영역이 즉시 적용·저장됩니다. <b>⚙ 영역 맞추기</b>에서 상자 4개(조과 팝업, 상단 HUD, 좌표, 나침반)를 실제 게임 UI에 맞게 미세 조정하고, <b>이 영역으로 OCR 테스트</b>로 글자가 제대로 읽히는지 바로 확인할 수 있습니다. 상자를 직접 조정하면 상단 해상도 표시가 <b>직접 맞춤</b>으로 바뀝니다.</li>
       <li><b>낚시하기</b> — 이제 게임에서 낚시만 하면 됩니다. 조과 창(어종·무게·길이)이 뜨면 그 순간의 화면을 떠 두고 한 번 읽어, 메모장에 <b>잡은 시간 · 물고기 이름 · 무게 · 플레이 시간</b> 한 줄로 적습니다. 무게를 못 읽어도 어종을 사전에서 알아보면 어종만이라도 기록합니다.</li>
       <li><b>메모장 활용</b> — <b>📋 복사</b>로 보이는 조과를 한 줄씩 복사해 카톡·메모장에 붙여넣고, <b>CSV</b>로 파일로 내보냅니다. 행의 📋는 그 줄만 복사, ✎는 수정, ✕는 삭제입니다.</li>
@@ -441,7 +453,8 @@
     <h3>알아두세요</h3>
     <ul class="help-list">
       <li><b>어종 이름 자동 보정</b> — 한국어 어종 사전(kr.rf4-stat.com 기준 252종)이 들어 있어, OCR이 ‘봉어’처럼 살짝 잘못 읽어도 ‘붕어’처럼 사전의 정확한 어종 이름으로 자동 보정합니다. 직접 입력할 때도 비슷한 어종을 추천하고, 저장할 때 사전 이름으로 맞춰 줍니다.</li>
-      <li><b>플레이 시간</b> — 화면 공유를 시작한 순간부터 잡은 순간까지 흐른 시간입니다(예: 00:14:32). 공유를 다시 시작하면 00:00:00부터 다시 셉니다.</li>
+      <li><b>플레이 시간</b> — 화면 공유(또는 F12 스샷 폴더 감시)를 시작한 순간부터 잡은 순간까지 흐른 시간입니다(예: 00:14:32). 공유·감시를 다시 시작하면 00:00:00부터 다시 셉니다.</li>
+      <li><b>F12 스샷 폴더 감시</b>는 Chrome·Edge 최신 버전의 폴더 접근 기능(File System Access API)을 씁니다. 브라우저가 지원하지 않으면 안내가 뜨고, <b>🖼 스샷 파일 직접 열기</b>로 스크린샷 파일을 골라 읽을 수 있습니다. 스샷 파일은 브라우저 밖으로 나가지 않습니다.</li>
       <li>모든 기록은 이 브라우저(<code>localStorage</code>)에만 저장됩니다. 시크릿 창은 닫으면 사라지고, 브라우저 데이터를 지워도 사라집니다. 가끔 <b>JSON 내보내기</b>로 백업하세요. 다른 PC에서는 JSON 가져오기로 옮길 수 있습니다.</li>
       <li>OCR 엔진(Tesseract.js)과 한국어·영어 글자 데이터는 첫 사용 때 인터넷(CDN)에서 받아옵니다. 처음 준비에 20~60초 걸릴 수 있습니다.</li>
       <li><b>수역(맵) 지도</b> — 상단 수역 선택에서 RF4 수역 18곳을 고르면 그 수역의 게임 지도(지형·수심·좌표 격자)가 배경으로 깔리고, 조과는 입력한 X:Y 좌표 그대로 놓입니다. <b>내 지도 이미지</b>로 원하는 그림을 불러와 현재 수역의 좌표 범위에 맞춰 배경으로 쓸 수도 있습니다(작은 이미지는 브라우저에 저장).</li>

@@ -639,6 +639,38 @@ dialog.modal::backdrop { background: rgba(3, 8, 11, .74); backdrop-filter: blur(
   .hero-actions { margin-left: 0; }
 }
 
+/* ---------- 인식 모드 전환 (📺 자동 인식 · 📸 수동 인식) ---------- */
+.hero-left { display: flex; flex-direction: column; gap: 6px; flex: 0 0 auto; min-width: 0; }
+.rec-mode {
+  display: inline-flex; align-self: flex-start; padding: 3px; gap: 3px;
+  border: 1px solid var(--line-2); border-radius: 12px; background: rgba(255, 255, 255, .04);
+}
+.rec-mode-btn {
+  appearance: none; border: 1px solid transparent; background: transparent; color: var(--mute);
+  font-weight: 700; font-size: 13px; line-height: 1.2; padding: 6px 12px; border-radius: 9px;
+  white-space: nowrap; transition: background .15s, color .15s, border-color .15s;
+}
+.rec-mode-btn .rm-sub { font-weight: 600; font-size: 12px; opacity: .85; }
+.rec-mode-btn:hover { color: var(--ink); background: rgba(255, 255, 255, .06); }
+.rec-mode-btn[aria-selected="true"] {
+  background: linear-gradient(180deg, #2c6a82 0%, #1f4c60 100%); color: #ffffff; border-color: #4a8ba5;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, .28), inset 0 1px 0 rgba(255, 255, 255, .16);
+}
+.rec-mode-btn[aria-selected="true"] .rm-sub { opacity: 1; }
+.hero-main-btns { display: flex; align-items: stretch; gap: 8px; flex-wrap: wrap; }
+.btn.shot-open {
+  min-height: 62px; padding: 8px 14px; font-size: 14px; font-weight: 700; border-radius: 13px;
+  background: rgba(99, 199, 255, .10); border: 1px dashed #4a8ba5; color: var(--ink);
+}
+.btn.shot-open:hover { background: rgba(99, 199, 255, .20); border-color: var(--sky); filter: none; }
+@media (max-width: 860px) {
+  .hero-left { flex: 1 1 100%; width: 100%; }
+  .rec-mode { width: 100%; display: flex; align-self: stretch; }
+  .rec-mode-btn { flex: 1 1 0; min-height: 42px; padding: 8px 8px; font-size: 14px; text-align: center; }
+  .hero-main-btns { width: 100%; }
+  .btn.shot-open { width: 100%; min-height: 46px; font-size: 15px; }
+}
+
 /* ==========================================================================
    전체 폭 2열 레이아웃 — 왼쪽: 조과 메모장 · 오른쪽: 실시간 조과 요약 리포트
    ========================================================================== */

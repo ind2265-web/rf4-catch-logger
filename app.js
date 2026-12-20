@@ -11,7 +11,7 @@
 /* --------------------------------------------------------------------------
    1) 상수
    -------------------------------------------------------------------------- */
-const APP_VERSION = '1.2.1';
+const APP_VERSION = '1.3.0';
 const TESSERACT_CDN = 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';
 const WEATHERS = ['맑음', '구름 조금', '흐림', '소나기', '비', '폭우', '뇌우', '안개'];
 const LS = {
@@ -148,6 +148,7 @@ const els = {};
   'topResPreset', 'hudLine', 'btnToggleMap', 'btnCopyAll', 'mapCard', 'captureCard', 'formCard',
   'btnReportPng', 'btnReportPngTop', 'btnReportPrint', 'btnReportReset', 'reportScope', 'reportPaper',
   'repDate', 'repWater', 'repCoord', 'repTemp', 'repTackle', 'repBait', 'btnSound', 'rngSoundVol', 'soundVolVal', 'soundVolWrap',
+  'modeAuto', 'modeManual', 'btnOpenShot', 'shotFile',
 ].forEach(id => { els[id] = $id(id); });
 
 /* --------------------------------------------------------------------------
@@ -457,6 +458,7 @@ function loadSettings() {
   const def = {
     lowSpec: false, sensitivity: 8, lang: 'kor+eng', map: RF4_MAPS[0].ko, mapId: RF4_MAPS[0].id, tackle: '', memo: '',
     compass: true, sound: true, volume: 100, regions: cloneRegions(REGION_PRESETS['1920x1080'].regions), preset: '1920x1080', regionRev: REGION_REV,
+    recMode: 'auto', // 인식 모드: 'auto' = 📺 자동 인식(화면 공유) · 'manual' = 📸 수동 인식(F12 스샷 폴더)
   };
   try {
     const raw = JSON.parse(localStorage.getItem(LS.settings) || 'null');
@@ -477,6 +479,7 @@ function loadSettings() {
     out.compass = raw.compass !== false;
     out.sound = raw.sound !== false; // 알림음(띠링) 기본 켜짐
     out.volume = clamp(Math.round(NUM(raw.volume) != null ? NUM(raw.volume) : 100), 0, 100); // 알림음 음량(%) 기본 100%
+    out.recMode = raw.recMode === 'manual' ? 'manual' : 'auto'; // 인식 모드 (기본: 자동 · 화면 공유)
     out.regions = sanitizeRegions(raw.regions) || def.regions;
     out.preset = typeof raw.preset === 'string' ? raw.preset : 'custom';
     // 이전 버전의 어림 프리셋(regionRev 1)은 실제 RF4 배치 기준으로 한 번 갱신한다. 직접 조정한 custom 은 유지.
@@ -1567,6 +1570,8 @@ function resetCaptureAll() {
 
 async function startShare(demo) {
   if (CAP.active) return;
+  // 수동 인식(폴더 감시·파일 열기) 중이면 화면 공유를 시작하기 전에 먼저 멈춘다
+  if (WATCH.active) stopFolderWatch('화면 공유를 시작하며 F12 스샷 폴더 감시를 중지했습니다.');
   ensureAudioContext(); // 사용자 클릭 시점에 오디오를 깨워 두어 게임 뒤에서도 알림음이 나게 함
   let stream;
   if (demo) {
@@ -1958,31 +1963,36 @@ function checkCompass(now) {
   }
 }
 
-function addAutoRecord(parsed) {
+function addAutoRecord(parsed, opts) {
+  opts = opts || {};
   const now = Date.now();
   if (!isPlausibleFishName(parsed && parsed.name)) return null; // 깨진 비어종 문자열은 절대 저장하지 않는다
   const norm = s => String(s || '').toLowerCase().replace(/[^0-9a-z가-힣а-я]+/g, '');
   const sameWeight = (a, b) => a != null && b != null && Math.abs(+a - +b) <= Math.max(1, Math.round(+a * 0.005));
-  // 무게까지 읽힌 경우는 약 12초, 어종만 기록된 경우는 6초 안의 같은 조과를 중복으로 본다
-  const win = parsed.weightG != null ? 12000 : 6000;
-  const recent = state.records.find(r => {
-    if (r.source !== 'auto') return false;
-    const dt = now - Date.parse(r.createdAt);
-    if (dt >= win) return false;
-    if (parsed.weightG != null) {
-      // 이름이 조금 다르게 읽혔어도 같은 무게가 짧은 시간 안에 다시 보이면 같은 물고기다
-      return r.weightG != null && sameWeight(r.weightG, parsed.weightG);
-    }
-    return r.weightG == null && norm(r.fish) === norm(parsed.name);
-  });
-  if (recent) return null;
-  // 조과 창이 닫히지 않은 동안(같은 팝업 세션) 같은 무게를 다시 읽으면 시간이 조금 지나도 중복으로 본다
-  const ls = CAP.catch.lastSaved;
-  if (ls && ls.popupSession && ls.popupSession === CAP.catch.popupSession && parsed.weightG != null && ls.weightG != null
-      && sameWeight(ls.weightG, parsed.weightG) && now - ls.at < 30000) return null;
+  // opts.unique = 수동 인식(F12 스샷)처럼 '파일 하나 = 조과 하나'인 경우.
+  // 같은 화면을 여러 번 읽는 화면 공유와 달리 시간 기반 중복 검사를 하지 않는다(같은 무게 두 마리를 연달아 찍어도 각각 기록).
+  if (!opts.unique) {
+    // 무게까지 읽힌 경우는 약 12초, 어종만 기록된 경우는 6초 안의 같은 조과를 중복으로 본다
+    const win = parsed.weightG != null ? 12000 : 6000;
+    const recent = state.records.find(r => {
+      if (r.source !== 'auto') return false;
+      const dt = now - Date.parse(r.createdAt);
+      if (dt >= win) return false;
+      if (parsed.weightG != null) {
+        // 이름이 조금 다르게 읽혔어도 같은 무게가 짧은 시간 안에 다시 보이면 같은 물고기다
+        return r.weightG != null && sameWeight(r.weightG, parsed.weightG);
+      }
+      return r.weightG == null && norm(r.fish) === norm(parsed.name);
+    });
+    if (recent) return null;
+    // 조과 창이 닫히지 않은 동안(같은 팝업 세션) 같은 무게를 다시 읽으면 시간이 조금 지나도 중복으로 본다
+    const ls = CAP.catch.lastSaved;
+    if (ls && ls.popupSession && ls.popupSession === CAP.catch.popupSession && parsed.weightG != null && ls.weightG != null
+        && sameWeight(ls.weightG, parsed.weightG) && now - ls.at < 30000) return null;
+  }
   const h = state.hud;
   const placeWb = waterbodyByName(state.settings.map);
-  // 플레이 시간 = 이번 화면 공유를 시작한 뒤 흐른 시간(초)
+  // 플레이 시간 = 이번 화면 공유(또는 F12 스샷 폴더 감시)를 시작한 뒤 흐른 시간(초)
   const playTimeSec = CAP.sessionStart ? Math.max(0, Math.round((now - CAP.sessionStart) / 1000)) : null;
   const rec = {
     fish: parsed.name, weightG: parsed.weightG, lengthCm: parsed.lengthCm, playTimeSec,
@@ -1992,7 +2002,7 @@ function addAutoRecord(parsed) {
     source: 'auto',
   };
   const saved = addRecord(rec, true);
-  if (saved) CAP.catch.lastSaved = { weightG: parsed.weightG, popupSession: CAP.catch.popupSession || 0, at: now };
+  if (saved && !opts.unique) CAP.catch.lastSaved = { weightG: parsed.weightG, popupSession: CAP.catch.popupSession || 0, at: now };
   return saved;
 }
 
@@ -2023,30 +2033,361 @@ async function readNow() {
 }
 
 /* --------------------------------------------------------------------------
+   9-b) 수동 인식 — F12 스크린샷 폴더 감시 (File System Access API)
+   - RF4 에서 F12 를 누르면 문서\Russian Fishing 4\Screenshots 폴더에
+     rf4_4.0.25034_20261220_171528-<id>.png 같은 스크린샷이 저장된다.
+   - showDirectoryPicker({ mode: 'read' }) 로 그 폴더를 고르게 하고,
+     감시를 시작한 순간 폴더에 이미 있던 스샷은 seen 에 넣어 건너뛴다(과거 스샷 가져오기 방지).
+   - 0.7초마다 새 이미지(.png/.jpg/.jpeg/.webp)가 생겼는지 보고, 새 스샷만
+     조과 팝업 + HUD(게임 시간·기온·바람·날씨) + 좌표 + 나침반을 한 번에 읽어 기록한다.
+   - 화면 공유와 달리 브라우저 밖으로 나가는 것은 없다(같은 OCR 파이프라인을 그대로 사용).
+   -------------------------------------------------------------------------- */
+const WATCH_POLL_MS = 700;      // 폴더를 확인하는 주기
+const SHOT_SETTLE_MS = 150;     // 새 스샷을 발견한 뒤 파일 쓰기가 끝나기를 기다리는 시간
+const SHOT_EXT_RE = /\.(png|jpe?g|webp)$/i;
+const WATCH = {
+  active: false, dir: null, name: '', timer: null, startedAt: 0, startedAtPerf: 0,
+  seen: new Set(), baseline: 0, queue: [], busy: false, scanning: false,
+  errCount: 0, errLogged: false, lastUiAt: 0,
+  stats: { checks: 0, found: 0, ocr: 0, hudOcr: 0, saves: 0, misses: 0, errors: 0, startedAt: 0 },
+};
+
+function sleepMs(ms) { return new Promise(r => setTimeout(r, ms)); }
+function isShotImageName(name) { return SHOT_EXT_RE.test(String(name || '')); }
+
+/* 디렉터리 핸들에서 이미지 파일 목록을 읽는다 (values() 우선, 없으면 entries()). */
+async function listDirImages(dir) {
+  const out = [];
+  if (!dir) return out;
+  let it = null;
+  try {
+    if (typeof dir.values === 'function') it = dir.values();
+    else if (typeof dir.entries === 'function') it = dir.entries();
+    else if (typeof dir[Symbol.asyncIterator] === 'function') it = dir[Symbol.asyncIterator]();
+  } catch (e) { it = null; }
+  if (!it) return out;
+  for await (const item of it) {
+    let name = '', handle = item;
+    if (Array.isArray(item)) { name = item[0]; handle = item[1]; }
+    else if (item && typeof item === 'object') name = item.name || '';
+    if (!handle) continue;
+    if (handle.kind && handle.kind !== 'file') continue;
+    if (!name) name = handle.name || '';
+    if (!name || !isShotImageName(name)) continue;
+    if (name.startsWith('.') || name.startsWith('~')) continue; // 숨김·임시 파일 제외
+    out.push({ name, handle });
+  }
+  out.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  return out;
+}
+
+function loadShotImage(file) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => resolve({ img, url });
+    img.onerror = () => { try { URL.revokeObjectURL(url); } catch (e) {} reject(new Error('이미지를 읽지 못했습니다.')); };
+    img.src = url;
+  });
+}
+/* 스샷은 원본 해상도 그대로의 디코딩된 이미지(naturalWidth × naturalHeight — 예: 3840×2160)를
+   OCR 소스로 쓴다. 중간 canvas 에 한 번 그렸다가 넘기면 리샘플링 방식이 달라져 4K 처브 스샷의
+   무게가 ‘159 g’ 대신 ‘159 49’(→ 15 g)로 읽히는 등 인식률이 떨어지는 것을 실측했다. */
+
+/* 스샷의 가로세로 비율이 현재 프리셋과 다른 계열(16:10 · 21:9 · 16:9)이면 그 비율에 맞는 프리셋으로 맞춰 준다.
+   (FHD/QHD/4K 프리셋은 영역 비율이 같으므로 16:9 안에서는 바꾸지 않아 화면이 깜박이지 않게 한다) */
+function shotAspectFamily(key) { return (key === '16:10' || key === 'ultrawide') ? key : '16:9'; }
+function autoMatchShotPreset(w, h) {
+  const key = resolutionPresetKey(w, h);
+  if (!key) return;
+  const cur = state.settings.preset;
+  if (cur === 'custom' || !REGION_PRESETS[key]) return;
+  if (shotAspectFamily(cur) === shotAspectFamily(key)) return;
+  applyPreset(key, { silent: true });
+  logCapture(`스샷 해상도(${w}×${h})에 맞춰 '${REGION_PRESETS[key].label}' 프리셋을 적용했습니다.`, 'ok');
+}
+
+/* F12 스샷 폴더 감시 시작 */
+async function startFolderWatch() {
+  if (WATCH.active) return;
+  if (typeof window.showDirectoryPicker !== 'function') {
+    toast('이 브라우저는 폴더 감시(File System Access API)를 지원하지 않아요. PC용 Chrome/Edge 최신 버전에서 열거나 ‘🖼 스샷 파일 직접 열기’로 파일을 골라 주세요.', 'err', 6000);
+    logCapture('이 브라우저는 F12 스샷 폴더 감시를 지원하지 않습니다. ‘🖼 스샷 파일 직접 열기’를 사용해 주세요.', 'err');
+    return;
+  }
+  ensureAudioContext(); // 사용자 클릭 시점에 오디오를 깨워 두어 게임 뒤에서도 알림음이 나게 함
+  let dir;
+  try {
+    dir = await window.showDirectoryPicker({ mode: 'read' });
+  } catch (err) {
+    if (err && (err.name === 'AbortError' || err.name === 'NotAllowedError')) toast('폴더 선택이 취소되었습니다.', 'warn');
+    else if (err && err.name === 'SecurityError') toast('폴더 감시를 시작할 수 없어요. https 주소나 localhost에서 열어 주세요.', 'err', 5000);
+    else toast('F12 스샷 폴더를 열지 못했습니다: ' + ((err && err.message) || err), 'err', 5000);
+    return;
+  }
+  if (!dir || WATCH.active) return;
+  // 화면 공유 중이었다면 먼저 깔끔하게 멈춘다
+  if (CAP.active) stopShare('수동 인식 폴더 감시를 시작하며 화면 공유를 중지했습니다.');
+
+  // 시작 시점에 이미 있던 스샷을 seen 에 기록 → 기존 스샷은 절대 가져오지 않는다
+  let files = [];
+  try { files = await listDirImages(dir); }
+  catch (err) { toast('스샷 폴더를 읽지 못했습니다: ' + ((err && err.message) || err), 'err', 5000); return; }
+  if (WATCH.active) return;
+  WATCH.dir = dir; WATCH.name = dir.name || 'Screenshots';
+  WATCH.seen = new Set(files.map(f => f.name));
+  WATCH.baseline = files.length;
+  WATCH.queue = []; WATCH.busy = false; WATCH.scanning = false; WATCH.errCount = 0; WATCH.errLogged = false;
+  WATCH.startedAt = Date.now(); WATCH.startedAtPerf = performance.now(); WATCH.lastUiAt = 0;
+  WATCH.stats = { checks: 0, found: 0, ocr: 0, hudOcr: 0, saves: 0, misses: 0, errors: 0, startedAt: performance.now() };
+  WATCH.active = true;
+  // 플레이 시간 계산 기준 — 자동(화면 공유) 모드와 똑같이 이번 세션 시작 시각을 기록한다
+  CAP.sessionId = (CAP.sessionId || 0) + 1;
+  CAP.sessionStart = Date.now(); CAP.sessionStartAt = performance.now();
+  CAP.frameInfo = '';
+  CAP.hud.tentative = {};
+  try { resetCaptureSigs(); } catch (e) {}
+  updateShareUI();
+  clearInterval(WATCH.timer);
+  WATCH.timer = setInterval(watchTick, WATCH_POLL_MS);
+  logCapture(`F12 스샷 폴더 감시를 시작했습니다 — ‘${WATCH.name}’ 폴더에 이미 있던 스샷 ${WATCH.baseline}장은 건너뛰고, 지금부터 새로 저장되는 스샷만 인식합니다.`, 'ok');
+  toast(`📁 ‘${WATCH.name}’ 감시 시작 — 기존 스샷 ${WATCH.baseline}장은 건너뛰고 새 스샷만 기록합니다.`, 'ok', 4200);
+  OCR.ensure().catch(err => { handleOcrError(err); });
+}
+
+function stopFolderWatch(msg) {
+  if (!WATCH.active && !WATCH.timer) return;
+  clearInterval(WATCH.timer); WATCH.timer = null;
+  WATCH.active = false; WATCH.dir = null; WATCH.queue = []; WATCH.busy = false;
+  CAP.sessionId = (CAP.sessionId || 0) + 1; // 진행 중이던 스샷 OCR 결과가 뒤늦게 저장되지 않게
+  updateShareUI();
+  if (msg) logCapture(msg);
+}
+
+/* 폴더를 0.7초마다 확인해 새 스샷이 생겼으면 대기열에 넣는다. */
+async function watchTick() {
+  if (!WATCH.active || WATCH.scanning) return;
+  WATCH.scanning = true;
+  try {
+    WATCH.stats.checks++;
+    let files = [];
+    try { files = await listDirImages(WATCH.dir); }
+    catch (err) { WATCH.stats.errors++; WATCH.errCount++; throw err; }
+    WATCH.errCount = 0;
+    let added = 0; const newNames = [];
+    for (const f of files) {
+      if (!WATCH.active) break;
+      if (WATCH.seen.has(f.name)) continue;
+      WATCH.seen.add(f.name);
+      WATCH.queue.push(f);
+      newNames.push(f.name);
+      added++;
+      WATCH.stats.found++;
+    }
+    if (added) logCapture(`새 F12 스샷 ${added}장을 찾았습니다: ${newNames.join(', ')}`);
+    runShotQueue();
+    const perf = performance.now();
+    if (perf - (WATCH.lastUiAt || 0) >= 900) { WATCH.lastUiAt = perf; renderCaptureStats(); }
+  } catch (err) {
+    if (WATCH.errCount >= 3) {
+      logCapture('F12 스샷 폴더를 읽지 못해 감시를 멈췄습니다: ' + ((err && err.message) || err), 'err');
+      toast('스샷 폴더에 접근할 수 없어 폴더 감시를 멈췄어요.', 'err', 5000);
+      stopFolderWatch();
+    } else if (!WATCH.errLogged) {
+      WATCH.errLogged = true;
+      logCapture('F12 스샷 폴더를 읽지 못했습니다(다시 시도): ' + ((err && err.message) || err), 'err');
+    }
+  } finally {
+    WATCH.scanning = false;
+  }
+}
+
+/* 대기열에 쌓인 스샷을 한 장씩 처리한다 (폴더 감시 중이 아니어도 직접 연 파일은 처리). */
+async function runShotQueue() {
+  if (WATCH.busy) return;
+  WATCH.busy = true;
+  try {
+    while (WATCH.queue.length) {
+      if (!WATCH.active && !WATCH.queue[0].direct) { WATCH.queue = []; break; }
+      const entry = WATCH.queue.shift();
+      if (!WATCH.active && !entry.direct) continue;
+      try { await processShot(entry); }
+      catch (err) {
+        WATCH.stats.errors++;
+        logCapture(`스샷 ‘${entry.name}’을(를) 처리하지 못했습니다: ${(err && err.message) || err}`, 'err');
+      }
+      renderCaptureStats();
+    }
+  } finally { WATCH.busy = false; }
+}
+
+/* 스샷 한 장 처리: 조과 팝업(어종·무게·길이) + 같은 스샷의 HUD(게임 시간·기온·바람·날씨)와
+   좌표, 나침반 방향을 읽어 기록한다. 기록되면 ‘띠링~’ 알림음을 낸다. */
+async function processShot(entry) {
+  const sid = CAP.sessionId;
+  const name = entry.name || 'screenshot';
+  const direct = !!entry.direct;
+  const alive = () => sid === CAP.sessionId && (direct || WATCH.active);
+  WATCH.stats.ocr++;
+  await OCR.ensure();
+  if (!alive()) return;
+
+  // 게임이 스샷을 다 쓴 뒤에 읽도록 잠깐 기다렸다가, 파일이 비어 있으면 조금 더 기다린다
+  let file = null;
+  for (let i = 0; i < 8; i++) {
+    await sleepMs(i === 0 ? SHOT_SETTLE_MS : 200);
+    if (!alive()) return;
+    try { file = entry.handle && entry.handle.getFile ? await entry.handle.getFile() : entry.handle; } catch (e) { file = null; }
+    if (file && file.size > 0) break;
+    file = null;
+  }
+  if (!file || !file.size) {
+    WATCH.stats.misses++;
+    logCapture(`스샷 파일 ‘${name}’이(가) 아직 비어 있어 건너뛰었습니다.`, 'warn');
+    return;
+  }
+
+  // 스크린샷 파일 읽기 → 원본 해상도 그대로의 이미지(예: 3840×2160)를 얻는다
+  let loaded = null;
+  try {
+    loaded = await loadShotImage(file);
+  } catch (err) {
+    WATCH.stats.errors++;
+    logCapture(`스샷 ‘${name}’을(를) 열지 못했습니다: ${(err && err.message) || err}`, 'err');
+    toast(`스샷을 열지 못했어요: ${name}`, 'err');
+    return;
+  }
+  const img = loaded.img;
+  try {
+    const W = img.naturalWidth || img.width, H = img.naturalHeight || img.height;
+    if (!W || !H) { logCapture(`스샷 ‘${name}’에서 그림 크기를 읽지 못했습니다.`, 'err'); return; }
+    autoMatchShotPreset(W, H);
+    CAP.frameInfo = `${W}×${H}`;
+
+    // 1) 조과 팝업 (어종·무게·길이)
+    const out = await recognizeCatch(img, getRegion('catch'));
+    if (!alive()) return;
+
+    // 2) 같은 스크린샷에서 HUD(게임 시간·기온·바람·날씨) · 좌표 · 나침반 방향도 함께 읽는다
+    let hp = { coord: null, clock: null, temp: null, wind: null, weather: null, direction: null };
+    let compass = null;
+    try {
+      const topRes = await ocrHudCanvas(prepareOcrCanvas(img, getRegion('hudTop'), 'hud'));
+      if (!alive()) return;
+      const botRes = await ocrHudCanvas(prepareOcrCanvas(img, getRegion('hudBottom'), 'hud'));
+      if (!alive()) return;
+      hp = parseHud(topRes.text, botRes.text);
+      state.lastHudOcr = { top: topRes.text, bottom: botRes.text, parsed: hp, at: Date.now() };
+      WATCH.stats.hudOcr++;
+      if (state.settings.compass !== false) compass = analyzeCompass(img, getRegion('compass'));
+    } catch (e) { /* HUD를 못 읽어도 조과 기록은 계속한다 */ }
+
+    applyHudParsed(hp, true);
+    if (compass) {
+      state.hud.direction = Math.round(compass.heading) % 360; state.hud.dirSource = 'compass';
+      saveHud(); renderHud(); drawMap();
+    }
+
+    const parsed = out.parsed;
+    state.lastOcr = {
+      kind: 'catch', text: out.text, parsed, confidence: out.confidence, at: Date.now(), pass: out.pass,
+      trigger: 'f12-shot', file: name,
+      hud: { coord: hp.coord, direction: state.hud.direction, clock: hp.clock, temp: hp.temp, wind: hp.wind, weather: hp.weather },
+    };
+    renderLastOcr();
+
+    if (catchSaveable(out)) {
+      const rec = addAutoRecord(parsed, { unique: true });
+      if (rec) {
+        WATCH.stats.saves++;
+        const snapNote = parsed.snapped ? ` (어종 보정: “${parsed.rawName}” → “${parsed.name}”)` : '';
+        const wTxt = rec.weightG != null ? fmtW(rec.weightG) : '무게 미인식(어종만 기록)';
+        logCapture(`F12 스샷 기록 저장: ${rec.fish} ${wTxt}${rec.lengthCm != null ? ' · ' + rec.lengthCm + ' cm' : ''} · ${coordText(rec.x, rec.y)} · 플레이 ${fmtPlayTime(rec.playTimeSec)}${snapNote}`, 'ok');
+        toast(`📸 스샷 기록: ${rec.fish}${rec.weightG != null ? ' ' + fmtW(rec.weightG) : ''}${parsed.snapped ? ' · 어종 자동 보정' : ''}`, 'ok');
+        playCatchChime(); // 저장되면 짧은 ‘띠링~’ 알림음
+      }
+    } else {
+      WATCH.stats.misses++;
+      const preview = out.text ? `“${collapse(out.text).slice(0, 60)}”` : '(글자 없음)';
+      logCapture(`새 스샷에서 물고기를 찾지 못했어요: ${name} ${preview}`, 'warn');
+      toast(`새 스샷에서 물고기를 찾지 못했어요: ${name}`, 'warn', 3500);
+    }
+  } finally {
+    try { URL.revokeObjectURL(loaded.url); } catch (e) {}
+  }
+}
+
+/* 🖼 스샷 파일 직접 열기 — 폴더 감시가 안 되는 브라우저나 한 장만 읽고 싶을 때 */
+async function onShotFilesPicked() {
+  const files = els.shotFile && els.shotFile.files ? Array.from(els.shotFile.files) : [];
+  if (els.shotFile) els.shotFile.value = '';
+  const imgs = files.filter(f => isShotImageName(f.name) || /^image\//.test(f.type || ''));
+  if (!imgs.length) { toast('스크린샷 이미지 파일(PNG · JPG · WEBP)을 골라 주세요.', 'warn'); return; }
+  ensureAudioContext();
+  if (CAP.active) stopShare('수동 인식(스샷 파일 열기)을 시작하며 화면 공유를 중지했습니다.');
+  // 폴더 감시 중이 아니면 플레이 시간 기준을 지금부터 새로 잡는다 (감시 중이면 감시 시작 시각 유지)
+  if (!WATCH.active) { CAP.sessionId = (CAP.sessionId || 0) + 1; CAP.sessionStart = Date.now(); CAP.sessionStartAt = performance.now(); }
+  logCapture(`스샷 파일 ${imgs.length}장을 직접 열어 인식합니다: ${imgs.map(f => f.name).join(', ')}`);
+  for (const f of imgs) {
+    const name = f.name || 'screenshot.png';
+    WATCH.queue.push({ name, direct: true, handle: { kind: 'file', name, getFile: async () => f } });
+  }
+  runShotQueue();
+}
+
+/* --------------------------------------------------------------------------
    10) 공유 UI · HUD 표시
    -------------------------------------------------------------------------- */
 function updateShareUI() {
   const active = CAP.active, demo = CAP.mode === 'demo';
+  const watching = WATCH.active, manual = state.settings.recMode === 'manual';
   const btn = els.btnShare;
-  if (active) { btn.textContent = '■ 공유 중지'; btn.classList.remove('pri'); btn.classList.add('danger'); }
-  else { btn.textContent = '📺 게임 화면 공유 시작'; btn.classList.add('pri'); btn.classList.remove('danger'); }
-  els.btnDemo.disabled = active;
+  if (manual) {
+    if (watching) { btn.textContent = '■ 폴더 감시 중지'; btn.classList.remove('pri'); btn.classList.add('danger'); }
+    else { btn.textContent = '📁 F12 스샷 폴더 감시 시작'; btn.classList.add('pri'); btn.classList.remove('danger'); }
+    btn.title = watching ? 'F12 스샷 폴더 감시를 멈춥니다'
+      : 'RF4 F12 스크린샷 폴더(예: 문서\\Russian Fishing 4\\Screenshots)를 골라 감시를 시작합니다 — 기존 스샷은 건너뛰고 새 스샷만 인식합니다';
+  } else if (active) {
+    btn.textContent = '■ 공유 중지'; btn.classList.remove('pri'); btn.classList.add('danger');
+    btn.title = '게임 화면 공유를 멈춥니다';
+  } else {
+    btn.textContent = '📺 게임 화면 공유 시작'; btn.classList.add('pri'); btn.classList.remove('danger');
+    btn.title = '게임 화면을 공유하면 조과(어종·무게·길이)와 HUD를 자동으로 읽어 메모장과 리포트에 기록합니다';
+  }
+  const setModeBtn = (el, sel) => { if (!el) return; el.setAttribute('aria-selected', sel ? 'true' : 'false'); el.classList.toggle('active', !!sel); };
+  setModeBtn(els.modeAuto, !manual); setModeBtn(els.modeManual, manual);
+  if (els.btnOpenShot) els.btnOpenShot.hidden = !manual;
+  els.btnDemo.disabled = active || watching;
   els.btnDemo.textContent = active && demo ? '🎬 데모 화면 공유 중…' : '🎬 데모 화면으로 연습하기';
   const dot = els.captureDot;
-  dot.className = 'rec-dot' + (active ? (demo ? ' demo' : ' active') : '');
-  dot.title = active ? (demo ? '데모 화면 기록 중' : '화면 공유 중') : '자동 기록 꺼짐';
+  dot.className = 'rec-dot' + (active ? (demo ? ' demo' : ' active') : watching ? ' active' : '');
+  dot.title = active ? (demo ? '데모 화면 기록 중' : '화면 공유 중') : watching ? 'F12 스샷 폴더 감시 중' : '자동 기록 꺼짐';
   const pill = els.pillShare;
   if (active) {
     pill.textContent = (demo ? '데모 화면 공유 중' : '화면 공유 중') + (CAP.frameInfo ? ' · ' + CAP.frameInfo : '');
     pill.className = 'pill live';
+  } else if (watching) {
+    pill.textContent = `📸 스샷 폴더 감시 중 · ${WATCH.name}`; pill.className = 'pill live';
   } else {
-    pill.textContent = '화면 공유 꺼짐'; pill.className = 'pill';
+    pill.textContent = manual ? '스샷 폴더 감시 꺼짐' : '화면 공유 꺼짐'; pill.className = 'pill';
   }
   renderCaptureStats();
 }
 function renderCaptureStats() {
   const v = els.shareVideo;
-  if (!CAP.active) { els.captureStats.textContent = '아직 화면을 공유하지 않았습니다.'; return; }
+  if (WATCH.active) {
+    const s = WATCH.stats;
+    els.pillShare.textContent = `📸 스샷 폴더 감시 중 · ${WATCH.name}`;
+    els.pillShare.className = 'pill live';
+    els.captureStats.innerHTML = `F12 스샷 폴더 ‘${esc(WATCH.name)}’ · 0.7초마다 새 스샷 확인 · 기존 스샷 ${WATCH.baseline}장 건너뜀${CAP.frameInfo ? ' · 최근 스샷 ' + esc(CAP.frameInfo) : ''}<br>확인 ${s.checks}회 · 새 스샷 ${s.found}장 · 처리 ${s.ocr}장(저장 ${s.saves} · 못 읽음 ${s.misses})${s.errors ? ' · 오류 ' + s.errors : ''}`;
+    return;
+  }
+  if (!CAP.active) {
+    els.captureStats.textContent = state.settings.recMode === 'manual'
+      ? '아직 F12 스샷 폴더를 감시하지 않았습니다. ‘📁 F12 스샷 폴더 감시 시작’을 누르거나 ‘🖼 스샷 파일 직접 열기’로 파일을 골라 보세요.'
+      : '아직 화면을 공유하지 않았습니다.';
+    return;
+  }
   const w = v.videoWidth, h = v.videoHeight;
   if (w && h) {
     CAP.frameInfo = `${w}×${h}`;
@@ -2055,6 +2396,25 @@ function renderCaptureStats() {
   const s = CAP.stats;
   const modeTxt = state.settings.lowSpec ? '저사양 모드 · 조과 5fps · HUD 3초' : '일반 모드 · 조과 0.15초 확인 · HUD 1초';
   els.captureStats.innerHTML = `${CAP.mode === 'demo' ? '데모' : '화면'} ${CAP.frameInfo || '—'} · ${modeTxt}<br>확인 ${s.checks}회 · OCR ${s.ocr + s.hudOcr}회(조과 ${s.ocr} · HUD ${s.hudOcr}) · 건너뜀 ${s.skips} · 저장 ${s.saves}`;
+}
+
+/* 인식 모드 전환: 'auto' = 📺 자동 인식(화면 공유) · 'manual' = 📸 수동 인식(F12 스샷 폴더).
+   모드를 바꿀 때는 진행 중이던 화면 공유·폴더 감시를 먼저 깔끔하게 멈춘다. */
+function setRecMode(mode, opts) {
+  opts = opts || {};
+  mode = mode === 'manual' ? 'manual' : 'auto';
+  const prev = state.settings.recMode === 'manual' ? 'manual' : 'auto';
+  if (prev === mode) { updateShareUI(); return; }
+  if (CAP.active) stopShare('인식 모드를 바꾸며 화면 공유를 중지했습니다.');
+  if (WATCH.active) stopFolderWatch('인식 모드를 바꾸며 F12 스샷 폴더 감시를 중지했습니다.');
+  state.settings.recMode = mode;
+  saveSettings();
+  updateShareUI();
+  renderHud();
+  if (!opts.silent) {
+    toast(mode === 'manual' ? '📸 수동 인식 모드 — F12 스샷 폴더를 감시해 새 스크린샷을 기록합니다.' : '📺 자동 인식 모드 — 게임 화면을 공유해 조과를 자동으로 기록합니다.', 'ok');
+    logCapture(mode === 'manual' ? '인식 모드: 📸 수동 인식 (F12 스샷)' : '인식 모드: 📺 자동 인식 (화면 공유)');
+  }
 }
 
 function renderHud() {
@@ -2077,7 +2437,9 @@ function renderHud() {
     if (h.clock) parts.push(`시간 ${h.clock}`);
     if (h.temp != null) parts.push(`기온 ${h.temp}°C`);
     if (h.weather) parts.push(h.weather);
-    els.hudLine.textContent = parts.length ? parts.join(' · ') : 'HUD 대기 중 — 게임 화면을 공유하면 자동으로 읽습니다';
+    els.hudLine.textContent = parts.length ? parts.join(' · ') : (state.settings.recMode === 'manual'
+      ? 'HUD 대기 중 — F12 스샷을 읽으면 좌표·시간·날씨도 함께 기록합니다'
+      : 'HUD 대기 중 — 게임 화면을 공유하면 자동으로 읽습니다');
   }
   const sync = (el, val) => { if (el && document.activeElement !== el) el.value = val == null ? '' : val; };
   sync(els.hudX, h.x); sync(els.hudY, h.y); sync(els.hudDir, h.direction != null ? Math.round(h.direction) : null);
@@ -3003,7 +3365,8 @@ function renderLastOcr() {
     return;
   }
   const p = o.parsed || {};
-  els.lastOcrText.textContent = `${timeAgo(Date.now() - o.at)} · ${o.kind === 'catch' ? '조과 팝업' : '화면'}에서 읽음${o.confidence ? ` · 신뢰도 ${Math.round(o.confidence)}%` : ''}`;
+  const srcName = o.kind !== 'catch' ? '화면' : (o.trigger === 'f12-shot' ? 'F12 스샷' + (o.file ? ` (${o.file})` : '') : '조과 팝업');
+  els.lastOcrText.textContent = `${timeAgo(Date.now() - o.at)} · ${srcName}에서 읽음${o.confidence ? ` · 신뢰도 ${Math.round(o.confidence)}%` : ''}`;
   els.lastOcrParsed.innerHTML =
     `<span class="k">어종</span>${p.name ? `<b>${esc(p.name)}</b>` : '<span class="muted">?</span>'}${p.snapped ? `<span class="snap-note">사전 보정: “${esc(p.rawName)}”</span>` : ''} · ` +
     `<span class="k">무게</span>${p.weightG != null ? `<b>${esc(fmtW(p.weightG))}</b>` : '<span class="muted">?</span>'} · ` +
@@ -4207,14 +4570,30 @@ function bindEvents() {
   els.helpOk.addEventListener('click', () => els.helpDlg.close());
   els.helpDlg.addEventListener('click', e => { if (e.target === els.helpDlg) els.helpDlg.close(); });
 
-  // 자동 기록
-  els.btnShare.addEventListener('click', () => { ensureAudioContext(); if (CAP.active) stopShare('공유를 중지했습니다.'); else startShare(false); });
+  // 자동 기록 · 수동 인식 모드 전환 (상단 히어로 바)
+  if (els.modeAuto) els.modeAuto.addEventListener('click', () => setRecMode('auto'));
+  if (els.modeManual) els.modeManual.addEventListener('click', () => setRecMode('manual'));
+  els.btnShare.addEventListener('click', () => {
+    ensureAudioContext();
+    if (state.settings.recMode === 'manual') {
+      if (WATCH.active) stopFolderWatch('F12 스샷 폴더 감시를 중지했습니다.');
+      else startFolderWatch();
+    } else {
+      if (CAP.active) stopShare('공유를 중지했습니다.');
+      else startShare(false);
+    }
+  });
+  if (els.btnOpenShot) els.btnOpenShot.addEventListener('click', () => { if (els.shotFile) els.shotFile.click(); });
+  if (els.shotFile) els.shotFile.addEventListener('change', onShotFilesPicked);
   if (els.btnSound) els.btnSound.addEventListener('click', toggleSound);
   if (els.rngSoundVol) {
     els.rngSoundVol.addEventListener('input', onSoundVolumeInput);
     els.rngSoundVol.addEventListener('change', onSoundVolumeChange);
   }
-  els.btnDemo.addEventListener('click', () => startShare(true));
+  els.btnDemo.addEventListener('click', () => {
+    if (state.settings.recMode !== 'auto') setRecMode('auto', { silent: true });
+    startShare(true);
+  });
   els.chkLowSpec.addEventListener('change', () => {
     state.settings.lowSpec = els.chkLowSpec.checked; saveSettings();
     renderCaptureStats();
