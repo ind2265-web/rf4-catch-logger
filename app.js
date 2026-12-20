@@ -13,7 +13,7 @@
 /* --------------------------------------------------------------------------
    1) 상수
    -------------------------------------------------------------------------- */
-const APP_VERSION = '2.0.3';
+const APP_VERSION = '2.0.4';
 const LS = {
   records: 'rf4catchlog.clips.v2',     // 스냅 목록(인덱스 JSON)
   clipPrefix: 'rf4clip.v2.',           // 스냅 이미지 데이터URL (키 하나에 스냅 하나)
@@ -547,19 +547,28 @@ const catchTop = { canvas: null, ctx: null };
 function grabButtonProbe(v, W, H) {
   const reg = regionPixelRect(catchButtonRegion(W, H), W, H);
   if (reg.sw < 60 || reg.sh < 30) return null;
-  const scale = reg.sw > 1200 ? 0.5 : 1; // 4K 버튼 영역(≈1944px)은 절반(≈972px)으로 — 읽기량 1/4
-  const cw = Math.max(2, Math.round(reg.sw * scale)), ch = Math.max(2, Math.round(reg.sh * scale));
+  // 4K 버튼 영역(≈1944×281 · 약 0.5M 픽셀)도 1:1 원본 해상도로 그대로 읽는다.
+  // 0.5배 축소 + 스무딩은 라이브 화면 공유 스트림의 얇은 1~2px 흰 테두리를 뭉개
+  // mn > 185 문턱 아래로 떨어뜨려 조과 창을 통째로 놓친다. (v2.0.1~2.0.3 무반응 원인)
+  const cw = reg.sw, ch = reg.sh;
   if (!catchProbe.canvas) { catchProbe.canvas = document.createElement('canvas'); catchProbe.ctx = catchProbe.canvas.getContext('2d', { willReadFrequently: true }); }
   const c = catchProbe.canvas;
   if (c.width !== cw || c.height !== ch) { c.width = cw; c.height = ch; }
   const g = catchProbe.ctx;
-  g.imageSmoothingEnabled = scale !== 1; g.imageSmoothingQuality = 'medium';
+  g.imageSmoothingEnabled = false;
   try { g.drawImage(v, reg.sx, reg.sy, reg.sw, reg.sh, 0, 0, cw, ch); } catch (e) { return null; }
-  return { canvas: c, x0: reg.sx, y0: reg.sy, x1: reg.sx + reg.sw, y1: reg.sy + reg.sh, s: cw / reg.sw, W, H };
+  return { canvas: c, x0: reg.sx, y0: reg.sy, x1: reg.sx + reg.sw, y1: reg.sy + reg.sh, s: 1, W, H };
 }
 function grabTopBand(v, W, H) {
   const halfW = Math.min(0.48, 0.45 * H / W);
-  const reg = regionPixelRect({ x0: 0.5 - halfW, y0: 0.01, x1: 0.5 + halfW, y1: 0.31 }, W, H);
+  const box = { x0: 0.5 - halfW, y0: 0.01, x1: 0.5 + halfW, y1: 0.31 };
+  // 배지를 못 찾았을 때(0개) regions.catch 전체로 폴백 크롭하므로, 그 영역까지 이 띠 안에 들어오도록 합집합으로 넓힌다.
+  // (16:9 기본 프리셋은 좌우로 1%씩만 넓어지고, 나머지 분석 범위는 그대로다)
+  try {
+    const cr = getRegion('catch');
+    if (cr) { box.x0 = Math.min(box.x0, cr.x0); box.y0 = Math.min(box.y0, cr.y0); box.x1 = Math.max(box.x1, cr.x1); box.y1 = Math.max(box.y1, cr.y1); }
+  } catch (e) {}
+  const reg = regionPixelRect(box, W, H);
   if (reg.sw < 60 || reg.sh < 30) return null;
   if (!catchTop.canvas) { catchTop.canvas = document.createElement('canvas'); catchTop.ctx = catchTop.canvas.getContext('2d', { willReadFrequently: true }); }
   const c = catchTop.canvas;
@@ -688,16 +697,16 @@ function detectCatchPopup(source) {
       }
     }
   }
-  const scale = reg.sw > 1200 ? 0.5 : 1;
-  const cw = Math.max(2, Math.round(reg.sw * scale)), ch = Math.max(2, Math.round(reg.sh * scale));
+  // grabButtonProbe 와 같은 1:1 원본 해상도 — 축소·스무딩 없음
+  const cw = reg.sw, ch = reg.sh;
   if (!detectProbe.canvas) { detectProbe.canvas = document.createElement('canvas'); detectProbe.ctx = detectProbe.canvas.getContext('2d', { willReadFrequently: true }); }
   const c = detectProbe.canvas;
   if (c.width !== cw || c.height !== ch) { c.width = cw; c.height = ch; }
   const g = detectProbe.ctx;
-  g.imageSmoothingEnabled = scale !== 1; g.imageSmoothingQuality = 'medium';
+  g.imageSmoothingEnabled = false;
   try { g.drawImage(source, reg.sx, reg.sy, reg.sw, reg.sh, 0, 0, cw, ch); } catch (e) { return false; }
   let d; try { d = g.getImageData(0, 0, cw, ch).data; } catch (e) { return false; }
-  return detectPopupInPixels(d, cw, ch, cw / reg.sw, W, H, reg);
+  return detectPopupInPixels(d, cw, ch, 1, W, H, reg);
 }
 
 /* 재사용 스크래치 캔버스 — 매 픽셀 분석마다 새 캔버스를 만들지 않아 할당·GC 지연을 없앤다 */
@@ -1246,20 +1255,25 @@ function snapAutoCatch(trigger, probe) {
   // ① 같은 영상 프레임 한 장을 메모리로 복사 (버튼 띠=probe, 위쪽 이름·배지 띠만 영상에서 1번 복사)
   const frame = grabCatchFrame(v, probe);
   if (!frame) return null;
-  // ② 그 같은 프레임에 조과 창이 있고, 무게·길이 배지가 2개 이상일 때만 진짜 조과로 인정
-  //    (하늘·나무 오인식 차단 + 창이 닫힌 뒤의 빈 화면 캡처 원천 봉쇄)
+  // ② 그 같은 프레임에 조과 창(어두운 속 버튼 두 개)이 있으면 진짜 조과다.
+  //    detectCatchPopup 이 버튼 속 밝기(avg<115 · brightFrac<0.35)까지 확인하므로 하늘·나무·밝은 속은 이미 걸러진다.
+  //    라이브 스트림이 압축·흐림이면 findCatchChips 가 배지를 1개만 찾거나 0개로 놓칠 수 있다 — 그래도 버리지 않는다!
   if (!detectCatchPopup(frame)) { CAP.popupOpen = false; return null; }
   const chips = findCatchChips(frame);
-  if (chips.length < 2) { CAP.popupOpen = false; return null; }
+  // 배지가 0개면 방금 받은 probe 가 ‘이미 닫힌 창의 낡은 프로브’가 아닌지 현재 영상으로 딱 한 번 더 확인한다.
+  // (닫힌 뒤의 빈 화면 캡처 원천 봉쇄 — 진짜 조과 창이 아직 떠 있으면 그대로 통과)
+  if (chips.length === 0 && !detectCatchPopup(v)) { CAP.popupOpen = false; return null; }
   // ③ 통과하자마자 ‘띠링~’ — 인코딩·저장보다 소리부터! (사용자가 삑소리를 바로 듣도록)
   CAP.lastSnapMs = Math.round((performance.now() - t0) * 10) / 10;
   playCatchChime();
-  // ④ 크롭·인코딩은 메모리 안의 frameCanvas에서만 (영상 재읽기 0회, 같은 프레임 보장 + 배지 재탐색 생략)
+  // ④ 크롭·인코딩은 메모리 안의 frame에서만 (영상 재읽기 0회, 같은 프레임 보장 + 배지 재탐색 생략)
+  //    배지 ≥1: 배지 기준 타이트 크롭 · 배지 0: regions.catch 전체 크롭 (computeClipBox 가 알아서)
   const info = captureFromSource(frame, null, chips);
   if (!info) return null;
   const nowMs = Date.now();
   const play = CAP.sessionStart ? Math.max(0, Math.round((nowMs - CAP.sessionStart) / 1000)) : null;
   const res = addClipRecord(info, { capturedAt: nowMs, playTimeSec: play, source: 'auto' });
+  res.rec.clipTight = !!(info.box && info.box.tight);
   const doneMs = Math.round((performance.now() - t0) * 10) / 10;
   CAP.lastSnapAt = performance.now();
   try { CAP.lastSnapFp = catchSignature(frame) || null; } catch (e) { CAP.lastSnapFp = null; }
@@ -1275,7 +1289,8 @@ function snapAutoCatch(trigger, probe) {
   return res.rec;
 }
 /* 감지 직후 뜬 창이 페이드인 중이었을 수 있으니, 같은 창이 아직 떠 있으면 0.32초 뒤 한 번 더 떠서 더 선명한 스냅으로 갱신.
-   단, 그 새 프레임에도 조과 창 + 무게·길이 배지 2개 이상이 그대로 떠 있을 때만! 창이 닫혔으면 절대 덮어쓰지 않는다. */
+   단, 그 새 프레임에도 조과 창이 그대로 떠 있고(어두운 속 버튼) 서명이 같을 때만! 창이 닫혔으면 절대 덮어쓰지 않는다.
+   배지 개수(0~1개)로는 버리지 않는다 — 0개면 regions.catch 전체 크롭. */
 function scheduleAutoRefresh(recId) {
   const sid = CAP.sessionId;
   setTimeout(() => {
@@ -1286,13 +1301,15 @@ function scheduleAutoRefresh(recId) {
       if (!frame) return;
       if (!detectCatchPopup(frame)) return;
       const chips = findCatchChips(frame);
-      if (chips.length < 2) return;
       const fp = catchSignature(frame);
       if (!fp || !CAP.lastFp || sigDiff(fp, CAP.lastFp) > 10) return;
       const rec = state.records.find(r => r.id === recId); if (!rec) return;
+      // 이 갱신은 더 선명한 타이트 크롭으로 다듬는 용도 — 배지 0개 프레임으로 타이트 크롭을 조과 영역 크롭으로 덮어쓰지 않는다
+      if (!chips.length && rec.clipTight !== false) return;
       const info = captureFromSource(frame, null, chips); if (!info) return;
       if (info.clip !== rec.clip) {
         rec.clip = info.clip; rec.clipW = info.clipW; rec.clipH = info.clipH;
+        rec.clipTight = !!(info.box && info.box.tight);
         try { localStorage.setItem(LS.clipPrefix + rec.id, rec.clip); } catch (e) {}
         const row = els.clipList.querySelector(`.clip-row[data-id="${rec.id}"] img`);
         if (row) row.src = rec.clip;
