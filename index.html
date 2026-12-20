@@ -4,31 +4,31 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
-<title>RF4 조과 기록기</title>
-<meta name="description" content="러시안 피싱 4 게임 화면을 읽어 물고기 조과(어종·무게·길이·좌표·방향·시간·기온·바람·날씨)를 자동으로 기록하는 브라우저 앱">
+<title>RF4 조과 스냅 메모장</title>
+<meta name="description" content="러시안 피싱 4 조과 창이 뜨는 순간 어종 이름·무게·길이 배지를 0.01초 만에 잘라 스냅 메모장에 차곡차곡 모으는 브라우저 앱 (OCR 없음)">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230c1b22'/%3E%3Cellipse cx='16' cy='15' rx='7' ry='10' fill='%23f6b542'/%3E%3Cpath d='M9 15a7 10 0 0 0 14 0z' fill='%23f3f1e6'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
 
-<!-- ================= 상단: 히어로 바 (게임 화면 공유 시작) ================= -->
+<!-- ================= 상단: 히어로 바 ================= -->
 <header class="topbar np-topbar hero-topbar">
   <div class="hero-bar">
     <div class="hero-left">
       <div class="rec-mode" role="tablist" aria-label="인식 모드 선택">
-        <button id="modeAuto" type="button" class="rec-mode-btn" role="tab" aria-selected="true" data-mode="auto" title="게임 화면을 공유해 조과 창과 HUD를 자동으로 읽습니다">📺 자동 인식 <span class="rm-sub">(화면 공유)</span></button>
-        <button id="modeManual" type="button" class="rec-mode-btn" role="tab" aria-selected="false" data-mode="manual" title="RF4에서 F12로 찍어 저장한 스샷 폴더를 감시해 새 스크린샷을 자동으로 읽습니다">📸 수동 인식 <span class="rm-sub">(F12 스샷)</span></button>
+        <button id="modeAuto" type="button" class="rec-mode-btn" role="tab" aria-selected="true" data-mode="auto" title="게임 화면을 공유해 조과 창이 뜨는 순간 조과 부분만 0.01초 만에 잘라 저장합니다">📺 자동 인식 <span class="rm-sub">(화면 공유)</span></button>
+        <button id="modeManual" type="button" class="rec-mode-btn" role="tab" aria-selected="false" data-mode="manual" title="RF4에서 F12로 찍어 저장한 스샷 폴더를 감시해 새 스크린샷의 조과 부분만 자동으로 잘라 저장합니다">📸 수동 인식 <span class="rm-sub">(F12 스샷)</span></button>
       </div>
       <div class="hero-main-btns">
-        <button id="btnShare" type="button" class="btn pri hero-share" title="게임 화면을 공유하면 조과(어종·무게·길이)와 HUD를 자동으로 읽어 메모장과 리포트에 기록합니다">📺 게임 화면 공유 시작</button>
-        <button id="btnOpenShot" type="button" class="btn ghost shot-open" title="폴더 감시 없이도 스크린샷 PNG/JPG/WEBP 파일을 직접 골라 인식합니다 (여러 장 선택 가능)" hidden>🖼 스샷 파일 직접 열기</button>
+        <button id="btnShare" type="button" class="btn pri hero-share" title="게임 화면을 공유하면 조과 창이 뜨는 순간 이름·무게·길이 배지만 0.01초 만에 잘라 메모장에 저장합니다">📺 게임 화면 공유 시작</button>
+        <button id="btnOpenShot" type="button" class="btn ghost shot-open" title="폴더 감시 없이도 스크린샷 PNG/JPG/WEBP 파일을 직접 골라 조과 부분을 잘라 저장합니다 (여러 장 선택 가능)" hidden>🖼 스샷 파일 직접 열기</button>
         <input type="file" id="shotFile" accept="image/png,image/jpeg,image/webp,image/*" multiple hidden>
       </div>
     </div>
-    <button id="btnSound" type="button" class="btn sound-toggle" aria-pressed="true" title="조과를 캡처하면 ‘찰칵!’, 자동 기록되면 ‘띠링~’ 알림음이 납니다 (누르면 끄기)">🔔 알림음 켜짐</button>
+    <button id="btnSound" type="button" class="btn sound-toggle" aria-pressed="true" title="조과 스냅을 저장하면 ‘띠링~’ 알림음이 납니다 (누르면 끄기)">🔔 알림음 켜짐</button>
     <div class="sound-vol" id="soundVolWrap" title="알림음 음량 (0~100%) — 슬라이더를 움직이면 미리 소리를 들어볼 수 있습니다">
       <label for="rngSoundVol">🔊 음량</label>
-      <input id="rngSoundVol" type="range" min="0" max="100" step="5" value="100" aria-label="알림음 음량 (%) ">
+      <input id="rngSoundVol" type="range" min="0" max="100" step="5" value="100" aria-label="알림음 음량 (%)">
       <span id="soundVolVal" class="sound-vol-val">100%</span>
     </div>
     <div class="hero-mid">
@@ -36,73 +36,67 @@
         <div class="brand">
           <span class="bobber" aria-hidden="true"></span>
           <div class="brand-text">
-            <h1>RF4 조과 기록기</h1>
+            <h1>RF4 조과 스냅</h1>
+            <span class="brand-ver">v2.0.0 · 0.01초 조과 스냅 조각 메모장</span>
           </div>
         </div>
         <select id="mapWaterbody" class="np-water" aria-label="수역(맵) 선택">
-        <option value="level_001_lake" selected>모기 호수</option>
-        <option value="level_002_kirzah_river">굽이치는 시내</option>
-        <option value="level_004_torfyanoe_ozero">올드 버그 호수</option>
-        <option value="level_010_belaya">벨라야 강</option>
-        <option value="level_003_viiveri_lake">쿠오리 호수</option>
-        <option value="level_007_grass_lake">곰 호수</option>
-        <option value="level_005_volhov">볼호프 강</option>
-        <option value="level_013_sev_don">세베르스키 도네츠 강</option>
-        <option value="level_008_sura_river">수라 강</option>
-        <option value="level_006_ladoga">라도가 호수</option>
-        <option value="level_014_carp_lake">엠버 호수</option>
-        <option value="level_011_ladoga_02">라도가 군도</option>
-        <option value="level_009_ahtuba">아흐투바 강</option>
-        <option value="level_018_moskitnoe">카퍼 호수</option>
-        <option value="level_015_tunguska">로어 퉁구스카 강</option>
-        <option value="level_016_yama">야마 강</option>
-        <option value="level_012_north_sea">노르웨이 해</option>
-        <option value="level_019_american_pond">엘크 호수</option>
-      </select>
-      <label class="np-res-pick" for="topResPreset" title="게임 화면 해상도에 맞춰 인식 영역(프리셋)을 한 번에 바꿉니다. 고르는 즉시 적용·저장되고, 상자를 직접 조정하면 ‘직접 맞춤’으로 표시됩니다">
-        <span class="np-res-label">🖥 해상도</span>
-        <select id="topResPreset" aria-label="해상도 프리셋 선택">
-          <option value="3840x2160">3840×2160 (4K)</option>
-          <option value="2560x1440">2560×1440 (QHD)</option>
-          <option value="1920x1080">1920×1080 (FHD)</option>
-          <option value="16:10">2560×1600 / 16:10</option>
-          <option value="ultrawide">3440×1440 / 21:9</option>
-          <option value="custom" hidden>직접 맞춤</option>
+          <option value="level_001_lake" selected>모기 호수</option>
+          <option value="level_002_kirzah_river">굽이치는 시내</option>
+          <option value="level_004_torfyanoe_ozero">올드 버그 호수</option>
+          <option value="level_010_belaya">벨라야 강</option>
+          <option value="level_003_viiveri_lake">쿠오리 호수</option>
+          <option value="level_007_grass_lake">곰 호수</option>
+          <option value="level_005_volhov">볼호프 강</option>
+          <option value="level_013_sev_don">세베르스키 도네츠 강</option>
+          <option value="level_008_sura_river">수라 강</option>
+          <option value="level_006_ladoga">라도가 호수</option>
+          <option value="level_014_carp_lake">엠버 호수</option>
+          <option value="level_011_ladoga_02">라도가 군도</option>
+          <option value="level_009_ahtuba">아흐투바 강</option>
+          <option value="level_018_moskitnoe">카퍼 호수</option>
+          <option value="level_015_tunguska">로어 퉁구스카 강</option>
+          <option value="level_016_yama">야마 강</option>
+          <option value="level_012_north_sea">노르웨이 해</option>
+          <option value="level_019_american_pond">엘크 호수</option>
         </select>
-      </label>
-      <span id="hudLine" class="np-hudline" aria-live="polite">HUD 대기 중</span>
+        <label class="np-res-pick" for="topResPreset" title="게임 화면 해상도에 맞춰 인식 영역(프리셋)을 한 번에 바꿉니다. 고르는 즉시 적용·저장되고, 상자를 직접 조정하면 ‘직접 맞춤’으로 표시됩니다">
+          <span class="np-res-label">🖥 해상도</span>
+          <select id="topResPreset" aria-label="해상도 프리셋 선택">
+            <option value="3840x2160">3840×2160 (4K)</option>
+            <option value="2560x1440">2560×1440 (QHD)</option>
+            <option value="1920x1080">1920×1080 (FHD)</option>
+            <option value="16:10">2560×1600 / 16:10</option>
+            <option value="ultrawide">3440×1440 / 21:9</option>
+            <option value="custom" hidden>직접 맞춤</option>
+          </select>
+        </label>
       </div>
       <div class="hero-line hero-statusline">
         <span id="captureDot" class="rec-dot" title="자동 기록 꺼짐"></span>
         <span id="pillShare" class="pill">화면 공유 꺼짐</span>
-        <span id="pillOcr" class="pill">OCR 대기</span>
-        <span id="pillCount" class="pill">기록 0건</span>
+        <span id="pillSpeed" class="pill">⚡ 0.01초 스냅</span>
+        <span id="pillCount" class="pill">조과 0건</span>
       </div>
     </div>
     <div class="np-actions hero-actions">
-      <button id="btnCopyAll" type="button" class="btn ghost small" title="보이는 조과를 한 줄씩 복사해 카톡·메모장에 붙여넣기">📋 복사</button>
-      <button id="btnExportCsv" type="button" class="btn ghost small" title="CSV 파일로 내보내기">CSV</button>
-      <button id="btnReportPngTop" type="button" class="btn pri small" title="오른쪽 조과 요약 리포트를 고해상도 PNG 이미지로 저장">🖼 리포트 이미지 저장</button>
-      <button id="btnToggleMap" type="button" class="btn ghost small" aria-expanded="false" aria-controls="mapCard">🗺 지도 보기</button>
-      <button id="btnOpenCalib" type="button" class="btn ghost small">⚙ 영역 맞추기</button>
+      <button id="btnToggleMap" type="button" class="btn ghost small" aria-expanded="false" aria-controls="mapCard">🗺 수역 지도</button>
+      <button id="btnOpenCalib" type="button" class="btn ghost small">⚙ 화면 영역 맞추기</button>
       <button id="btnOpenHelp" type="button" class="btn ghost small">사용법</button>
     </div>
   </div>
 </header>
 
-<main class="layout rl-layout">
+<main class="layout np-layout">
 
-  <!-- ================= 수역 지도 (토글로 열기 · 전체 폭) ================= -->
-  <section class="card map-card rl-span" id="mapCard" aria-labelledby="mapTitle" hidden>
+  <!-- ================= 수역 지도 (토글로 열기) ================= -->
+  <section class="card map-card" id="mapCard" aria-labelledby="mapTitle" hidden>
     <div class="card-head">
       <div>
         <h2 id="mapTitle">수역 지도</h2>
-        <p class="sub">수역(맵) 배경 위에 조과 위치를 표시합니다 · 노란 점 = 현재 위치 · 점 크기 = 무게 · 휠로 확대, 드래그로 이동, 점을 누르면 기록 선택</p>
+        <p class="sub">수역(맵)을 고르면 게임 지도(지형·수심·좌표 격자)가 배경으로 깔립니다 · 휠로 확대, 드래그로 이동</p>
       </div>
       <div class="map-tools">
-        <select id="mapFilter" aria-label="지도에 표시할 장소">
-          <option value="">이 수역의 모든 장소</option>
-        </select>
         <button id="mapZoomIn" type="button" class="icon-btn" title="확대" aria-label="지도 확대">＋</button>
         <button id="mapZoomOut" type="button" class="icon-btn" title="축소" aria-label="지도 축소">－</button>
         <button id="mapFit" type="button" class="icon-btn" title="전체 보기" aria-label="지도 전체 보기">⤢</button>
@@ -117,266 +111,59 @@
       </div>
     </div>
     <div class="map-wrap" id="mapWrap">
-      <canvas id="mapCanvas" aria-label="조과 좌표 지도"></canvas>
+      <canvas id="mapCanvas" aria-label="수역 지도"></canvas>
       <div id="mapBadge" class="map-badge" aria-live="polite"></div>
-      <div id="mapTip" class="map-tip" hidden></div>
-      <div id="mapLegend" class="map-legend"></div>
-      <div id="mapHud" class="map-hud">현재 위치 —</div>
-      <div id="mapEmpty" class="map-empty">이 수역에 아직 조과가 없어요 · 기록을 추가하면 좌표에 점이 찍힙니다</div>
     </div>
   </section>
 
-  <!-- ================= 왼쪽 열: 조과 메모장 ================= -->
-  <div class="rl-col rl-left">
-
-  <!-- ================= 메모장: 조과 기록 ================= -->
+  <!-- ================= 조과 스냅 메모장 ================= -->
   <section class="card records-card notepad-card" id="recordsCard" aria-labelledby="recordsTitle">
     <div class="np-card-head">
-      <h2 id="recordsTitle">조과 메모장</h2>
-      <span id="tableCount" class="muted"></span>
-    </div>
-    <div class="table-wrap np-table-wrap">
-      <table id="recordsTable" class="notepad">
-        <thead>
-          <tr>
-            <th class="np-time">잡은 시간</th>
-            <th class="np-fish">물고기 이름</th>
-            <th class="num np-weight">무게</th>
-            <th class="np-play">플레이 시간</th>
-            <th><span class="sr-only">관리</span></th>
-          </tr>
-        </thead>
-        <tbody id="recordsBody"></tbody>
-      </table>
-      <div id="recordsEmpty" class="empty-state" hidden></div>
-    </div>
-
-    <details class="np-filters" id="npFilters">
-      <summary>🔎 검색 · 필터 · 정렬</summary>
-      <div class="filters">
-        <input id="fSearch" type="search" placeholder="어종 · 메모 · 장소 검색" aria-label="검색">
-        <select id="fSpecies" aria-label="어종 필터"><option value="">모든 어종</option></select>
-        <select id="fSpot" aria-label="스팟 필터"><option value="">모든 스팟</option></select>
-        <select id="fWeather" aria-label="날씨 필터"><option value="">모든 날씨</option></select>
-        <select id="fSort" aria-label="정렬">
-          <option value="newest">최신순</option>
-          <option value="oldest">오래된 순</option>
-          <option value="weightDesc">무게 큰 순</option>
-          <option value="weightAsc">무게 작은 순</option>
-          <option value="lengthDesc">길이 긴 순</option>
-          <option value="fish">어종 이름순</option>
-        </select>
+      <div>
+        <h2 id="recordsTitle">조과 스냅 메모장</h2>
+        <p class="sub">조과 창이 뜨는 순간 어종 이름·무게·길이 배지를 0.01초 만에 잘라 저장합니다 · 스냅을 누르면 크게 볼 수 있어요</p>
       </div>
-    </details>
+      <div class="np-head-actions">
+        <button id="btnSaveSheet" type="button" class="btn pri small" title="모든 조과 스냅을 잡은 시간·플레이 시간과 함께 한 장의 카톡 공유용 PNG 이미지로 저장합니다">📥 전체 PNG 저장</button>
+        <button id="btnClearAll" type="button" class="btn ghost small danger" title="메모장의 모든 스냅을 지웁니다 (되돌릴 수 없음)">🧹 전체 비우기</button>
+      </div>
+    </div>
 
-    <div class="table-foot">
-      <span class="muted np-tip">행을 누르면 지도에서 위치 표시 · 📋 한 줄 복사 · ✎ 수정 · ✕ 삭제</span>
-      <span class="np-foot-actions">
-        <button id="btnExportJson" type="button" class="link">JSON 내보내기</button>
-        <button id="btnImportJson" type="button" class="link">JSON 가져오기</button>
-        <input type="file" id="importFile" accept=".json,application/json" hidden>
-        <button id="btnClearAll" type="button" class="link danger">전체 삭제</button>
-      </span>
+    <div id="clipList" class="clip-list"></div>
+    <div id="recordsEmpty" class="empty-state" hidden></div>
+
+    <div class="np-foot">
+      <span id="tableCount" class="muted"></span>
+      <span id="storageInfo" class="muted"></span>
     </div>
   </section>
-
-  <!-- ================= 직접 기록 추가 (접힘) ================= -->
-  <details class="card details-card form-card" id="formCard">
-    <summary><span class="details-title" id="formTitle">✍ 직접 기록 추가</span><span class="details-hint">자동으로 못 잡은 기록을 손으로 적거나, 고칠 때</span></summary>
-    <div class="details-body">
-      <div class="np-form-cancel"><button id="btnCancelEdit" type="button" class="btn small ghost" hidden>수정 취소</button></div>
-      <form id="recordForm" class="record-form" autocomplete="off">
-        <div class="row">
-          <label>어종 *
-            <input id="rfFish" required list="fishList" placeholder="예: 비늘 잉어" autocomplete="off">
-            <div id="fishHint" class="fish-hint" aria-live="polite"></div>
-          </label>
-          <label>장소(수역 · 스팟)<input id="rfMap" list="mapList" placeholder="예: 모기 호수"></label>
-        </div>
-        <div id="mapHint" class="fish-hint" aria-live="polite"></div>
-        <datalist id="fishList"></datalist>
-        <datalist id="mapList"></datalist>
-        <div class="row">
-          <label>무게 *
-            <div class="unit-input">
-              <input id="rfWeight" type="number" step="any" min="0" required placeholder="0">
-              <select id="rfWeightUnit"><option value="g">g</option><option value="kg">kg</option></select>
-            </div>
-          </label>
-          <label>길이 (cm)<input id="rfLength" type="number" step="0.1" min="0"></label>
-        </div>
-        <div class="row three">
-          <label>X 좌표<input id="rfX" type="number" step="any"></label>
-          <label>Y 좌표<input id="rfY" type="number" step="any"></label>
-          <label>방향 (°)<input id="rfDir" type="number" step="1" min="0" max="359"></label>
-        </div>
-        <div class="row three">
-          <label>게임 시간<input id="rfTime" type="text" placeholder="14:30" maxlength="5"></label>
-          <label>기온 (°C)<input id="rfTemp" type="number" step="0.1"></label>
-          <label>바람 (m/s)<input id="rfWind" type="number" step="0.1" min="0"></label>
-        </div>
-        <div class="row">
-          <label>날씨<select id="rfWeather"></select></label>
-          <label>낚시 종류
-            <select id="rfTackle">
-              <option value="">선택 안 함</option>
-              <option value="스피닝">스피닝</option>
-              <option value="바텀">바텀</option>
-              <option value="텔레스코픽">텔레스코픽</option>
-            </select>
-          </label>
-        </div>
-        <label>메모<input id="rfMemo" maxlength="200" placeholder="채비 · 미끼 · 포인트 메모 (자동 기록에도 함께 저장됩니다)"></label>
-        <div class="form-actions">
-          <button type="submit" id="rfSubmit" class="btn pri">기록 저장</button>
-          <button type="button" id="btnFillHud" class="btn ghost">현재 HUD 값 채우기</button>
-          <button type="reset" id="rfReset" class="btn ghost">입력 비우기</button>
-        </div>
-      </form>
-    </div>
-  </details>
-
-  <!-- ================= 스팟 통계 (접힘) ================= -->
-  <details class="card details-card stats-card" id="statsCard">
-    <summary><span class="details-title">📈 스팟·어종 통계</span><span class="details-hint">필터가 통계에도 적용됩니다 · 어종/스팟 줄을 누르면 필터로 좁혀 줍니다</span></summary>
-    <div class="details-body">
-      <div class="stat-chips" id="statChips"></div>
-      <div class="stats-grid">
-        <div class="stat-block">
-          <h3>어종별 조과 · 최대 무게</h3>
-          <div id="statSpecies" class="bar-list"></div>
-        </div>
-        <div class="stat-block">
-          <h3>스팟별 조과</h3>
-          <div id="statSpots" class="bar-list"></div>
-        </div>
-      </div>
-    </div>
-  </details>
-
-  <!-- ================= 자동 기록 · OCR 설정 (접힘) ================= -->
-  <details class="card details-card capture-card" id="captureCard">
-    <summary><span class="details-title">⚙ 자동 기록 · OCR 설정</span><span class="details-hint">데모 · HUD · 마지막 인식 · OCR 로그</span></summary>
-    <div class="details-body">
-      <button id="btnDemo" type="button" class="btn big ghost">🎬 데모 화면으로 연습하기</button>
-
-      <p class="help">
-        맨 위 <b>인식 모드</b>에서 <b>📺 자동 인식 (화면 공유)</b>과 <b>📸 수동 인식 (F12 스샷)</b> 중 하나를 고릅니다.<br>
-        · <b>자동 인식</b> — <b>게임 화면 공유 시작</b>을 누르면 공유할 창을 고르는 창이 뜹니다. <b>창</b> 탭에서 <b>Russian Fishing 4</b>를 고르세요. 화면 영상은 이 브라우저 밖으로 나가지 않고, 글자만 읽어 이 컴퓨터에 저장합니다.<br>
-        · <b>수동 인식</b> — <b>F12 스샷 폴더 감시 시작</b>을 누르고 RF4 스크린샷 폴더(예: <code>문서\Russian Fishing 4\Screenshots</code>)를 고르세요. 감시를 시작한 순간 폴더에 있던 기존 스샷은 건너뛰고, 그 뒤에 F12로 새로 찍혀 저장되는 스샷(PNG·JPG·WEBP)만 자동으로 읽습니다. <b>🖼 스샷 파일 직접 열기</b>로 파일을 골라 인식할 수도 있습니다.
-      </p>
-
-      <div class="capture-stats" id="captureStats">아직 화면을 공유하지 않았습니다.</div>
-
-      <div class="setting-row">
-        <label class="switch">
-          <input type="checkbox" id="chkLowSpec">
-          <span class="slider"></span>
-          <span class="switch-label">저사양 모드</span>
-        </label>
-        <small>조과 창은 초당 5장만 확인 · HUD는 3초마다 · 글자가 바뀐 칸만 OCR</small>
-      </div>
-
-      <div class="setting-grid">
-        <label class="range-label">
-          <span>변화 감지 민감도 <b id="sensVal">8</b></span>
-          <input type="range" id="rngSens" min="2" max="30" step="1" value="8">
-          <small>작을수록 예민하게 감지 (기본 8)</small>
-        </label>
-        <label>
-          <span>OCR 언어</span>
-          <select id="selLang">
-            <option value="kor+eng">한국어 + English</option>
-            <option value="eng">English 전용 (더 빠름)</option>
-          </select>
-        </label>
-      </div>
-
-      <div class="hud-current">
-        <div class="hud-title">지금 읽은 HUD <span id="hudAge" class="muted">—</span></div>
-        <div class="hud-chips" id="hudChips"></div>
-      </div>
-
-      <details class="manual-hud">
-        <summary>현재 위치 · 방향 직접 입력 (HUD 보정)</summary>
-        <form id="hudForm" class="mini-form">
-          <label>X <input id="hudX" type="number" step="any"></label>
-          <label>Y <input id="hudY" type="number" step="any"></label>
-          <label>방향(°) <input id="hudDir" type="number" min="0" max="359" step="1"></label>
-          <label>시간 <input id="hudClock" type="text" placeholder="14:30" maxlength="5"></label>
-          <label>기온 <input id="hudTemp" type="number" step="0.1"></label>
-          <label>바람 <input id="hudWind" type="number" step="0.1" min="0"></label>
-          <label>날씨 <select id="hudWeather"></select></label>
-          <button type="submit" class="btn pri small">적용</button>
-        </form>
-        <label class="check-line"><input type="checkbox" id="chkCompass" checked> 나침반 영역에서 방향 자동 읽기 (파란 N · 빨간 S 색상 분석)</label>
-      </details>
-
-      <div class="last-ocr" id="lastOcrBox">
-        <div class="hud-title">마지막 인식</div>
-        <div id="lastOcrText" class="muted">아직 없음</div>
-        <div id="lastOcrParsed" class="last-ocr-parsed"></div>
-        <div class="last-ocr-actions">
-          <button id="btnAddFromOcr" type="button" class="btn small" disabled>인식 결과를 폼에 채우기</button>
-          <button id="btnReadNow" type="button" class="btn small ghost">지금 화면 한 번 읽기</button>
-        </div>
-        <pre id="lastOcrRaw" class="raw" hidden></pre>
-      </div>
-
-      <div class="capture-log" id="captureLog" aria-live="polite"></div>
-    </div>
-  </details>
-
-  </div><!-- /rl-left -->
-
-  <!-- ================= 오른쪽 열: 실시간 조과 요약 리포트 & 차트 ================= -->
-  <div class="rl-col rl-right">
-    <section class="card report-card" id="reportCard" aria-labelledby="reportPanelTitle">
-      <div class="rc-head">
-        <div class="rc-title-wrap">
-          <h2 id="reportPanelTitle">📊 조과 요약 리포트</h2>
-          <span id="reportScope" class="rc-scope"></span>
-        </div>
-        <div class="rc-actions">
-          <button id="btnReportPng" type="button" class="btn pri small" title="지금 보이는 리포트를 고해상도 PNG 이미지로 저장">🖼 리포트 이미지 저장 (PNG)</button>
-          <button id="btnReportPrint" type="button" class="btn ghost small" title="인쇄 창에서 PDF로 저장할 수 있습니다">🖨 인쇄 / PDF</button>
-        </div>
-      </div>
-
-      <div class="report-controls" id="reportControls" aria-label="출조 정보">
-        <div class="rc-controls-head">
-          <span>출조 정보 <small class="muted">— 제목·정보줄·이미지에 바로 반영됩니다</small></span>
-          <button id="btnReportReset" type="button" class="link" title="기록·HUD 값으로 출조 정보를 다시 자동으로 채웁니다">↺ 기록에서 자동 채우기</button>
-        </div>
-        <div class="rc-fields">
-          <label>날짜<input id="repDate" type="date"></label>
-          <label>수역명<input id="repWater" type="text" maxlength="40" placeholder="예: 카퍼 호수"></label>
-          <label>좌표<input id="repCoord" type="text" maxlength="40" placeholder="예: 47:44"></label>
-          <label>수온<input id="repTemp" type="text" maxlength="30" placeholder="예: 보통 · 5.4°C"></label>
-          <label>채비<input id="repTackle" type="text" maxlength="60" placeholder="예: 바텀 (클래식 팝-업, 클립 17~18m)"></label>
-          <label>주요 미끼<input id="repBait" type="text" maxlength="60" placeholder="예: 딸기 15 / 딸기 레드"></label>
-        </div>
-      </div>
-
-      <div class="report-paper-wrap">
-        <article id="reportPaper" class="report-paper" aria-live="polite"></article>
-      </div>
-    </section>
-  </div><!-- /rl-right -->
 
 </main>
 
 <footer class="footer">
-  모든 기록은 이 브라우저의 <code>localStorage</code>에만 저장됩니다 · 공유한 화면 영상은 어디에도 업로드되지 않습니다 ·
-  <span id="storageInfo"></span>
+  모든 스냅은 이 브라우저의 <code>localStorage</code>에만 저장됩니다 · 공유한 화면 영상과 스샷 파일은 어디에도 업로드되지 않습니다 · <b>OCR 없음 · 인터넷 불필요</b>
 </footer>
 
-<!-- ================= 화면 캘리브레이션 대화상자 ================= -->
+<!-- ================= 스냅 크게 보기 ================= -->
+<dialog id="clipDlg" class="modal clip-modal" aria-labelledby="clipDlgTitle">
+  <div class="modal-head">
+    <div>
+      <h2 id="clipDlgTitle">조과 스냅</h2>
+      <p class="sub" id="clipDlgSub"></p>
+    </div>
+    <button id="clipDlgClose" type="button" class="icon-btn" aria-label="닫기">✕</button>
+  </div>
+  <div class="clip-dlg-body">
+    <img id="clipDlgImg" alt="조과 스냅 크게 보기">
+  </div>
+</dialog>
+
+<!-- ================= 화면 영역 맞추기 ================= -->
 <dialog id="calibDlg" class="modal calib-modal" aria-labelledby="calibTitle">
   <div class="modal-head">
     <div>
-      <h2 id="calibTitle">화면 영역 맞추기 (캘리브레이션)</h2>
-      <p class="sub" id="calibFrameInfo">화면 공유를 시작하면 실제 게임 화면이 여기에 나타납니다. 상자를 드래그해 옮기고, 모서리·변 손잡이로 크기를 조절하세요.</p>
+      <h2 id="calibTitle">조과 팝업 영역 맞추기</h2>
+      <p class="sub" id="calibFrameInfo">화면 공유를 시작하면 실제 게임 화면이 여기에 나타납니다. 조과 팝업 상자를 드래그해 옮기고 모서리·변 손잡이로 크기를 조절하세요. 상자는 배지(무게·길이)를 못 찾았을 때의 기본 크롭 영역으로도 쓰입니다.</p>
     </div>
     <button id="calibClose" type="button" class="icon-btn" aria-label="닫기">✕</button>
   </div>
@@ -388,7 +175,7 @@
           <b>아직 화면이 없습니다</b>
           <span>게임 화면 공유를 시작하거나 <em>샘플 화면으로 테스트</em>를 눌러 상자 위치를 잡아 보세요.</span>
         </div>
-        <!-- crop boxes are created by app.js -->
+        <!-- crop box is created by app.js -->
       </div>
     </div>
     <aside class="calib-side">
@@ -408,20 +195,20 @@
         <p class="muted small-note">RF4 기본 UI 배치 기준입니다. 게임 내 ‘화면(UI) 크기’ 설정이 다르면 상자를 직접 끌어 맞추세요.</p>
       </div>
       <div class="calib-block">
-        <h3>영역 좌표 (%)</h3>
+        <h3>조과 팝업 영역 좌표 (%)</h3>
         <div id="calibFields" class="calib-fields"></div>
       </div>
       <div class="calib-block">
         <div class="calib-btn-grid">
           <button id="calibRefresh" type="button" class="btn small">현재 화면 새로고침</button>
           <button id="calibSample" type="button" class="btn small">샘플 화면으로 테스트</button>
-          <button id="calibOcrTest" type="button" class="btn small pri">이 영역으로 OCR 테스트</button>
+          <button id="calibPreview" type="button" class="btn small pri">📸 조과 스냅 미리보기</button>
           <button id="calibReset" type="button" class="btn small ghost">기본값으로</button>
         </div>
       </div>
       <div class="calib-block">
-        <h3>OCR 테스트 결과</h3>
-        <div id="calibResult" class="calib-result"><span class="muted">아직 테스트하지 않았습니다.</span></div>
+        <h3>스냅 미리보기</h3>
+        <div id="calibResult" class="calib-result"><span class="muted">아직 미리보지 않았습니다. ‘📸 조과 스냅 미리보기’를 눌러 실제로 잘릴 부분을 확인하세요.</span></div>
       </div>
       <p class="muted small-note">※ ‘저장하고 닫기’를 눌러야 적용됩니다. ESC로 닫으면 변경이 취소됩니다.</p>
       <div class="calib-foot">
@@ -431,7 +218,7 @@
   </div>
 </dialog>
 
-<!-- ================= 사용법 대화상자 ================= -->
+<!-- ================= 사용법 ================= -->
 <dialog id="helpDlg" class="modal help-modal" aria-labelledby="helpTitle">
   <div class="modal-head">
     <h2 id="helpTitle">사용법</h2>
@@ -439,27 +226,23 @@
   </div>
   <div class="help-body">
     <ol class="help-steps">
-      <li><b>여는 방법</b> — 이 폴더를 로컬 서버로 열거나 Cloudflare Workers에 올려 HTTPS 주소로 엽니다. (README의 ‘PC에서 실행하기’ 참고) Chrome 또는 Edge 최신 버전을 권장합니다.</li>
+      <li><b>여는 방법</b> — 이 폴더를 로컬 서버로 열거나 GitHub Pages·Cloudflare Workers에 올려 HTTPS 주소로 엽니다. (README의 ‘PC에서 실행하기’ 참고) Chrome 또는 Edge 최신 버전을 권장합니다.</li>
       <li><b>인식 모드 선택</b> — 상단 맨 위에서 <b>📺 자동 인식 (화면 공유)</b>과 <b>📸 수동 인식 (F12 스샷)</b> 중 하나를 고릅니다. 모드를 바꾸면 진행 중이던 화면 공유·폴더 감시는 깨끗하게 먼저 멈춥니다.</li>
-      <li><b>자동 인식 — 화면 공유</b> — 상단의 <b>📺 게임 화면 공유 시작</b>을 누르고, 뜨는 창에서 <b>창</b> 탭 → <b>Russian Fishing 4</b>를 고릅니다. 화면 영상은 브라우저 밖으로 나가지 않고, 글자만 읽어 이 컴퓨터에 저장합니다.</li>
-      <li><b>수동 인식 — F12 스샷 폴더</b> — <b>📸 수동 인식 (F12 스샷)</b>을 누르면 큰 버튼이 <b>📁 F12 스샷 폴더 감시 시작</b>으로 바뀝니다. 누르고 RF4 스크린샷 폴더(예: <code>문서\Russian Fishing 4\Screenshots</code>)를 고르세요. 감시를 시작한 순간 폴더에 이미 있던 기존 스샷은 건너뛰고, 그 뒤 게임에서 <b>F12</b>로 새로 찍혀 저장되는 스크린샷(PNG·JPG·WEBP)만 자동으로 읽어 조과·좌표·게임 시간·날씨를 기록하고 ‘띠링~’ 알림음을 냅니다. 폴더 선택이 어렵거나 한 장만 읽고 싶으면 <b>🖼 스샷 파일 직접 열기</b>로 파일을 고르세요. 물고기가 없는 스샷은 ‘새 스샷에서 물고기를 찾지 못했어요’ 로그만 남기고 감시를 계속합니다.</li>
-      <li><b>영역 맞추기</b> — 상단 바(수역 선택 옆)의 <b>🖥 해상도</b> 드롭다운에서 게임 화면 해상도 프리셋(4K·QHD·FHD·16:10·21:9)을 고르면 인식 영역이 즉시 적용·저장됩니다. <b>⚙ 영역 맞추기</b>에서 상자 4개(조과 팝업, 상단 HUD, 좌표, 나침반)를 실제 게임 UI에 맞게 미세 조정하고, <b>이 영역으로 OCR 테스트</b>로 글자가 제대로 읽히는지 바로 확인할 수 있습니다. 상자를 직접 조정하면 상단 해상도 표시가 <b>직접 맞춤</b>으로 바뀝니다.</li>
-      <li><b>낚시하기</b> — 이제 게임에서 낚시만 하면 됩니다. 조과 창(어종·무게·길이)이 뜨면 그 순간의 화면을 <b>바로 캡처(찰칵!)</b>해 대기열에 넣고, ‘찰칵!’ 확인음과 <b>📸 캡처 완료! 창 닫으셔도 됩니다</b> 토스트가 바로 나옵니다. 그 뒤 OCR은 뒤에서 대기열대로 처리되어 메모장에 <b>잡은 시간 · 물고기 이름 · 무게 · 플레이 시간</b> 한 줄로 적습니다(저장이 끝나면 ‘띠링~’). 무게를 못 읽어도 어종을 사전에서 알아보면 어종만이라도 기록하고, 한 번 읽은 어종은 그림 서명 캐시로 다음부터 더 빠르게(0.01초) 읽습니다.</li>
-      <li><b>메모장 활용</b> — <b>📋 복사</b>로 보이는 조과를 한 줄씩 복사해 카톡·메모장에 붙여넣고, <b>CSV</b>로 파일로 내보냅니다. 행의 📋는 그 줄만 복사, ✎는 수정, ✕는 삭제입니다.</li>
-      <li><b>알림음</b> — 화면 공유 중 조과 창을 캡처하면 ‘찰칵!’ 확인음이 바로 나고, 조과가 자동으로 기록되면 ‘띠링~’ 소리가 납니다. <b>🔔 알림음 켜짐</b> 버튼으로 끄고 켤 수 있습니다(기본 켜짐). 그 옆의 <b>🔊 음량</b> 슬라이더(0~100%, 기본 100%)로 소리 크기를 맞출 수 있고, 슬라이더를 움직이면 미리 소리를 들어볼 수 있습니다. 게임 뒤에 탭을 두어도 소리가 나도록 <b>게임 화면 공유 시작</b>을 누를 때 오디오를 미리 준비합니다.</li>
-      <li><b>조과 요약 리포트</b> — 오른쪽 열의 <b>📊 조과 요약 리포트</b>는 메모장에 기록이 쌓일 때마다 자동으로 갱신됩니다. 제목·출조 정보(날짜·수역명·좌표·수온·채비·주요 미끼)를 고치면 리포트에 바로 반영되고, 5개 KPI·어종별/시간대별 표·두 개의 차트를 <b>🖼 리포트 이미지 저장 (PNG)</b> 또는 <b>🖨 인쇄 / PDF</b>로 내보낼 수 있습니다. 검색·필터가 리포트에도 적용됩니다.</li>
-      <li><b>지도 · 통계 · 고급 설정</b> — <b>🗺 지도 보기</b>, <b>📈 스팟·어종 통계</b>, <b>⚙ 자동 기록 · OCR 설정</b>은 접혀 있습니다. 필요할 때만 펼쳐 쓰세요. 잘못 읽힌 값은 <b>✍ 직접 기록 추가</b>에서 고치거나, ‘마지막 인식’의 <b>인식 결과를 폼에 채우기</b>로 다시 저장하세요.</li>
+      <li><b>자동 인식 — 화면 공유</b> — <b>📺 게임 화면 공유 시작</b>을 누르고, 뜨는 창에서 <b>창</b> 탭 → <b>Russian Fishing 4</b>를 고릅니다. 화면을 약 0.12초마다 확인하다가 조과 창(아래쪽 보관하기·풀어주기 버튼)이 뜨는 순간 <b>0.01초 만에 조과 부분만 잘라 저장</b>하고 바로 ‘띠링~’ 알림음을 냅니다. 같은 조과 창이 열려 있는 동안에는 다시 찍지 않고, 창을 닫지 않고 다음 물고기가 이어 뜨면 새로 찍습니다.</li>
+      <li><b>수동 인식 — F12 스샷 폴더</b> — <b>📸 수동 인식 (F12 스샷)</b>을 누르면 큰 버튼이 <b>📁 F12 스샷 폴더 감시 시작</b>으로 바뀝니다. 누르고 RF4 스크린샷 폴더(예: <code>문서\Russian Fishing 4\Screenshots</code>)를 고르세요. 감시를 시작한 순간 폴더에 있던 기존 스샷은 건너뛰고, 그 뒤 <b>F12</b>로 새로 찍혀 저장되는 스크린샷(PNG·JPG·WEBP)만 0.5초마다 확인해 조과 부분만 잘라 저장하고 ‘띠링~’ 알림음을 냅니다. <b>🖼 스샷 파일 직접 열기</b>로 파일을 고르거나, 스크린샷을 복사해 <b>Ctrl+V</b>로 붙여넣어도 됩니다.</li>
+      <li><b>영역 맞추기</b> — 상단 바의 <b>🖥 해상도</b> 드롭다운에서 게임 화면 해상도 프리셋(4K·QHD·FHD·16:10·21:9)을 고르면 인식 영역이 즉시 적용·저장됩니다. <b>⚙ 화면 영역 맞추기</b>에서 조과 팝업 상자를 실제 게임 UI에 맞게 조정하고 <b>📸 조과 스냅 미리보기</b>로 실제로 잘릴 부분을 확인하세요. 상자를 직접 조정하면 해상도 표시가 <b>직접 맞춤</b>으로 바뀝니다. 무게·길이 배지를 못 찾은 화면(직접 맞춤 영역 등)은 이 상자 그대로 잘라 저장합니다.</li>
+      <li><b>낚시하기</b> — 이제 게임에서 낚시만 하면 됩니다. 조과 창이 뜨는 순간(자동) 또는 F12 스냅이 저장되는 순간(수동) 조과 스냅 조각이 메모장에 번호와 함께 차곡차곡 쌓이고 ‘띠링~’ 소리가 납니다. OCR을 쓰지 않아 첫 준비 시간이 없고, 인터넷 연결이나 추가 다운로드도 필요 없습니다.</li>
+      <li><b>메모장 활용</b> — 각 줄에는 <b>#번호 · 잡은 시간 · 플레이 시간 · 조과 스냅 이미지 · ✕ 삭제</b>가 표시됩니다. 스냅 이미지를 누르면 크게 볼 수 있습니다. <b>📥 전체 PNG 저장</b>을 누르면 모든 스냅에 번호·잡은 시간·플레이 시간을 붙여 한 장의 카톡 공유용 이미지로 저장합니다. <b>🧹 전체 비우기</b>로 메모장을 비웁니다.</li>
+      <li><b>알림음</b> — 조과 스냅이 저장되면 ‘띠링~’ 소리가 납니다. <b>🔔 알림음 켜짐</b> 버튼으로 끄고 켤 수 있고(기본 켜짐), 옆의 <b>🔊 음량</b> 슬라이더(0~100%, 기본 100%)로 소리 크기를 맞춥니다. 슬라이더를 움직이면 미리 소리를 들어볼 수 있습니다.</li>
+      <li><b>수역 지도</b> — 상단의 수역 선택에서 RF4 수역 18곳을 고르고 <b>🗺 수역 지도</b>를 누르면 그 수역의 게임 지도가 펼쳐집니다. <b>내 지도 이미지</b>로 원하는 그림을 불러와 현재 수역의 좌표 범위에 맞춰 배경으로 쓸 수도 있습니다.</li>
     </ol>
     <h3>알아두세요</h3>
     <ul class="help-list">
-      <li><b>어종 이름 자동 보정</b> — 한국어 어종 사전(kr.rf4-stat.com 기준 252종)이 들어 있어, OCR이 ‘봉어’처럼 살짝 잘못 읽어도 ‘붕어’처럼 사전의 정확한 어종 이름으로 자동 보정합니다. 직접 입력할 때도 비슷한 어종을 추천하고, 저장할 때 사전 이름으로 맞춰 줍니다.</li>
       <li><b>플레이 시간</b> — 화면 공유(또는 F12 스샷 폴더 감시)를 시작한 순간부터 잡은 순간까지 흐른 시간입니다(예: 00:14:32). 공유·감시를 다시 시작하면 00:00:00부터 다시 셉니다.</li>
-      <li><b>F12 스샷 폴더 감시</b>는 Chrome·Edge 최신 버전의 폴더 접근 기능(File System Access API)을 씁니다. 브라우저가 지원하지 않으면 안내가 뜨고, <b>🖼 스샷 파일 직접 열기</b>로 스크린샷 파일을 골라 읽을 수 있습니다. 스샷 파일은 브라우저 밖으로 나가지 않습니다.</li>
-      <li>모든 기록은 이 브라우저(<code>localStorage</code>)에만 저장됩니다. 시크릿 창은 닫으면 사라지고, 브라우저 데이터를 지워도 사라집니다. 가끔 <b>JSON 내보내기</b>로 백업하세요. 다른 PC에서는 JSON 가져오기로 옮길 수 있습니다.</li>
-      <li>OCR 엔진(Tesseract.js)과 한국어·영어 글자 데이터는 첫 사용 때 인터넷(CDN)에서 받아옵니다. 처음 준비에 20~60초 걸릴 수 있습니다.</li>
-      <li><b>수역(맵) 지도</b> — 상단 수역 선택에서 RF4 수역 18곳을 고르면 그 수역의 게임 지도(지형·수심·좌표 격자)가 배경으로 깔리고, 조과는 입력한 X:Y 좌표 그대로 놓입니다. <b>내 지도 이미지</b>로 원하는 그림을 불러와 현재 수역의 좌표 범위에 맞춰 배경으로 쓸 수도 있습니다(작은 이미지는 브라우저에 저장).</li>
-      <li>날씨는 RF4에서 주로 아이콘으로 표시되어 글자 인식이 안 될 수 있습니다. 이때는 폼이나 HUD 보정에서 직접 고르세요.</li>
-      <li><b>저사양 모드</b>에서는 조과 창만 초당 5장, HUD는 3초에 한 번 확인하고, 글자가 바뀐 칸만 OCR을 돌려 CPU·메모리 사용을 줄입니다. 일반 모드에서는 조과 창을 약 0.15초마다 확인하고, 동작 감지로도 조과 창을 잡아 빠른 닫기에도 기록합니다.</li>
+      <li><b>저장 공간</b> — 스냅은 520px 이하의 작은 WebP(장당 약 15~25KB)로 압축해 저장하므로 보통 150마리 이상이 들어갑니다. 그래도 공간이 부족하면 가장 오래된 스냅부터 자동으로 정리하고 안내를 띄웁니다. 가끔 <b>📥 전체 PNG 저장</b>으로 백업하세요.</li>
+      <li><b>F12 스샷 폴더 감시</b>는 Chrome·Edge 최신 버전의 폴더 접근 기능(File System Access API)을 씁니다. 브라우저가 지원하지 않으면 <b>🖼 스샷 파일 직접 열기</b>나 <b>Ctrl+V</b> 붙여넣기로 스크린샷을 넣을 수 있습니다. 스샷 파일은 브라우저 밖으로 나가지 않습니다.</li>
+      <li>모든 스냅은 이 브라우저(<code>localStorage</code>)에만 저장됩니다. 시크릿 창은 닫으면 사라지고, 브라우저 데이터를 지워도 사라집니다. 다른 PC에서는 PNG 저장 이미지를 쓰거나, 같은 브라우저 프로필을 백업하세요.</li>
+      <li><b>저사양·느린 PC</b> — 화면 공유 확인은 0.12초마다 가벼운 픽셀 검사만 하고, 조과 창이 뜬 순간에만 잘라내기 때문에 CPU 사용이 아주 적습니다. 무거운 OCR·차트가 전혀 없습니다.</li>
       <li>무료로 쓰는 도구이며, 게임의 이용 약관을 확인한 뒤 사용하세요. 화면 읽기는 게임 조작에 영향을 주지 않습니다.</li>
     </ul>
   </div>
@@ -471,7 +254,6 @@
 <div id="toasts" class="toasts" aria-live="polite" aria-atomic="false"></div>
 <video id="shareVideo" class="share-video" autoplay muted playsinline aria-hidden="true"></video>
 
-<script src="species-ko.js" defer></script>
 <script src="app.js" defer></script>
 </body>
 </html>

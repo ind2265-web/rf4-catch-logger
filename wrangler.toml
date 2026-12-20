@@ -1,4 +1,4 @@
-# RF4 조과 기록기 — Cloudflare Workers 배포 설정
+# RF4 조과 스냅 메모장 — Cloudflare Workers 배포 설정
 # 사용법 (rf4-catch-logger 폴더에서):
 #   npx wrangler login
 #   npx wrangler deploy

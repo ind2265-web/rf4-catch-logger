@@ -1,9 +1,9 @@
 /**
- * RF4 조과 기록기 — Cloudflare Worker (정적 자산 서빙)
+ * RF4 조과 스냅 메모장 — Cloudflare Worker (정적 자산 서빙)
  *
  * wrangler.toml 의 [assets] directory = "." 설정으로 이 폴더의 정적 파일
  * (index.html, app.js, styles.css)을 HTTPS 주소(https://<이름>.<계정>.workers.dev)로 서빙한다.
- * 서버에는 어떤 조과 기록도 저장하지 않는다 — 기록은 사용자 브라우저의 localStorage 에만 남는다.
+ * 서버에는 어떤 조과 스냅도 저장하지 않는다 — 스냅은 사용자 브라우저의 localStorage 에만 남는다.
  *
  * 배포:
  *   npm install -g wrangler   (또는 npx wrangler)
