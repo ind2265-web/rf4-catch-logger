@@ -11,7 +11,7 @@
 /* --------------------------------------------------------------------------
    1) 상수
    -------------------------------------------------------------------------- */
-const APP_VERSION = '1.3.1';
+const APP_VERSION = '1.3.2';
 const TESSERACT_CDN = 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';
 const WEATHERS = ['맑음', '구름 조금', '흐림', '소나기', '비', '폭우', '뇌우', '안개'];
 const LS = {
@@ -1320,7 +1320,8 @@ function tightCropScale(src, targetH, opts) {
   const c = document.createElement('canvas'); c.width = cw; c.height = ch;
   const g = c.getContext('2d');
   g.fillStyle = opts.bg || '#ffffff'; g.fillRect(0, 0, cw, ch);
-  g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
+  const smooth = opts.smooth !== false; // false: 이진화 크롭을 이웃 보간으로 확대해 글자 테두리를 또렷하게 유지
+  g.imageSmoothingEnabled = smooth; if (smooth) g.imageSmoothingQuality = 'high';
   g.drawImage(src, x0, y0, bw, bh, Math.round(pad * sc), Math.round(pad * sc), Math.round(bw * sc), Math.round(bh * sc));
   return c;
 }
@@ -1354,6 +1355,53 @@ function cropBrightTextTight(source, region, targetH) {
   g.fillStyle = '#0a1622'; g.fillRect(0, 0, cw, ch);
   g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
   g.drawImage(tmp, x0, y0, bw, bh, Math.round(pad * sc), Math.round(pad * sc), Math.round(bw * sc), Math.round(bh * sc));
+  return c;
+}
+
+/* 이름 칸 + 무게·길이 배지를 하나의 캔버스에 세로로 이어 붙여 OCR 한 번(PSM 6)으로 읽는다.
+   이진화된 크롭은 이웃 보간(nearest)으로 확대해 글자 테두리를 또렷하게 유지하고,
+   어떤 원본(이미지·비디오·캔버스)이 들어와도 같은 픽셀 경로를 타도록 캔버스로 한 번 정규화한다. */
+function buildCatchStitch(source, W, H, nameBox, chipBoxes) {
+  let src = source, norm = null;
+  try {
+    const isCanvas = (typeof HTMLCanvasElement !== 'undefined' && source instanceof HTMLCanvasElement) ||
+                     (typeof OffscreenCanvas !== 'undefined' && source instanceof OffscreenCanvas);
+    if (!isCanvas) {
+      norm = document.createElement('canvas'); norm.width = W; norm.height = H;
+      const ng = norm.getContext('2d');
+      try { ng.drawImage(source, 0, 0, W, H); src = norm; } catch (e) { norm = null; src = source; }
+    }
+  } catch (e) { norm = null; src = source; }
+  const rows = [];
+  const release = c => { try { if (c) { c.width = 0; c.height = 0; } } catch (e) {} };
+  try {
+    if (nameBox) {
+      const ncv = prepWhiteText(src, nameBox, { lineH: 100, min: 120 });
+      let nt = null; try { if (ncv) nt = tightCropScale(ncv, 170, { smooth: false }); } catch (e) { nt = null; }
+      release(ncv);
+      if (nt) rows.push(nt);
+    }
+    if (rows.length && chipBoxes && chipBoxes.length) {
+      for (const k of chipBoxes) {
+        const skip = (k.chH * 0.95) / W; // 왼쪽 아이콘을 잘라낸다
+        const box = { x0: k.x0 + skip, x1: Math.min(1, k.x1), y0: k.y0, y1: k.y1 };
+        const scv = prepWhiteText(src, box, { lineH: 90, min: 110 });
+        let st = null; try { if (scv) st = tightCropScale(scv, 105, { smooth: false }); } catch (e) { st = null; }
+        release(scv);
+        if (st) rows.push(st);
+      }
+    }
+  } finally { release(norm); }
+  // 이름 1 + 배지 2 = 3줄이 모두 준비됐을 때만 한 장으로 합친다
+  if (rows.length < 1 + chipBoxes.length) { for (const r of rows) release(r); return null; }
+  const gap = 30, margin = 20;
+  const w = Math.max(...rows.map(c => c.width)) + margin * 2;
+  const h = rows.reduce((a, c) => a + c.height, 0) + gap * (rows.length - 1) + margin * 2;
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const g = c.getContext('2d');
+  g.fillStyle = '#ffffff'; g.fillRect(0, 0, w, h);
+  let y = margin;
+  for (const r of rows) { g.drawImage(r, margin, y); y += r.height + gap; release(r); }
   return c;
 }
 
@@ -1396,9 +1444,30 @@ async function recognizeCatch(source, region) {
   //    배지는 2개일 수도, 3개 이상(‘가치 있음’ 배지 등)일 수도 있으므로 같은 줄의 배지를 모두 읽는다
   let chips = [];
   try { chips = findCatchChips(source); } catch (e) { chips = []; }
-  let chipsTopY = null, knownChipsName = null;
+  let chipsTopY = null, knownChipsName = null, stitchedDone = false;
   if (chips.length) {
     const nameBox = catchNameBoxFromChips(W, H, chips);
+    const topY0 = Math.min(...chips.map(c => c.y0));
+    // 0) 이름·무게·길이를 한 장에 세로로 이어 붙여 OCR 1번으로 읽어 본다 (가장 빠른 경로)
+    //    어종이 확실하고 무게·길이까지 다 읽혔을 때만 채택하고, 조금이라도 어긋나면 아래 기존 단계로 넘어간다
+    const rowChips0 = chips.filter(c => Math.abs(c.y0 - topY0) < 0.02).slice(0, 4);
+    const chipPair = (rowChips0.length ? rowChips0 : chips.slice(0, 2)).slice(0, 2);
+    if (nameBox && chipPair.length >= 2) {
+      let stitchedCv = null;
+      try { stitchedCv = buildCatchStitch(source, W, H, nameBox, chipPair); } catch (e) { stitchedCv = null; }
+      if (stitchedCv) {
+        try {
+          const r = await OCR.recognize(stitchedCv, 1, { psm: '6' });
+          const stText = (r.text || '').trim();
+          const stParsed = parseCatchText(stText);
+          if (complete(stParsed) && speciesConfident(stParsed)) {
+            add('stitch', stParsed, stText, r.confidence);
+            stitchedDone = true;
+          }
+        } finally { try { stitchedCv.width = 0; stitchedCv.height = 0; } catch (e) {} }
+      }
+    }
+    if (!stitchedDone) {
     const nameReads = [];
     if (nameBox) {
       // (a) 흰 글씨 전용 이진화 → 글자 영역만 꼭 맞게 잘라 크게 키워 읽는다
@@ -1451,11 +1520,12 @@ async function recognizeCatch(source, region) {
       add(nr.label, parseCatchText(text), text, 0);
     }
     if (!nameReads.length && statsText) add('chips', parseCatchText(statsText), statsText, 0);
+    }
   }
 
   // 배지(칩) 판독에서 어종을 확실히 알아보고 무게·길이까지 다 읽었으면
   // 조과 상자 전체를 다시 읽는 추가 OCR(Pass 2~4)은 통째로 건너뛴다 (속도)
-  const chipsFastDone = passes.some(p => complete(p.parsed) && speciesConfident(p.parsed));
+  const chipsFastDone = stitchedDone || passes.some(p => complete(p.parsed) && speciesConfident(p.parsed));
 
   if (!chipsFastDone) {
     // 2) 조과 상자 전체를 대비 강조 전처리 → 가로 줄마다 PSM 7 (한글 이름에 강함)
